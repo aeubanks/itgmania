@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <numeric>
 #include <set>
 #include <string>
 #include <utility>
@@ -34,50 +35,6 @@
 // TODO: Remove these constants that aren't time signature-aware
 static const int BEATS_PER_MEASURE = 4;
 static const int ROWS_PER_MEASURE = ROWS_PER_BEAT * BEATS_PER_MEASURE;
-
-NoteType NoteDataUtil::GetSmallestNoteTypeForMeasure(
-    const NoteData& nd, int measure_index) {
-  const int measure_start_index = measure_index * ROWS_PER_MEASURE;
-  const int measure_end_index = (measure_index + 1) * ROWS_PER_MEASURE;
-
-  return NoteDataUtil::GetSmallestNoteTypeInRange(
-      nd, measure_start_index, measure_end_index);
-}
-
-NoteType NoteDataUtil::GetSmallestNoteTypeInRange(
-    const NoteData& n, int start_index, int end_index) {
-  std::vector<int> rows;
-  FOREACH_NONEMPTY_ROW_ALL_TRACKS_RANGE(n, i, start_index, end_index) {
-    rows.push_back(i);
-  }
-
-  // probe to find the smallest note type
-  FOREACH_ENUM(NoteType, nt) {
-    float beat_spacing = NoteTypeToBeat(nt);
-    int row_spacing = std::lrint(beat_spacing * ROWS_PER_BEAT);
-
-    bool found_smaller_note = false;
-    // for each index in this measure
-    for (int i : rows) {
-      if (i % row_spacing == 0) {
-        continue;  // skip
-      }
-
-      if (!n.IsRowEmpty(i)) {
-        found_smaller_note = true;
-        break;
-      }
-    }
-
-    if (found_smaller_note) {
-      continue;  // searching the next NoteType
-    } else {
-      return nt;  // stop searching. We found the smallest NoteType
-    }
-  }
-  return NoteType_Invalid;  // well-formed notes created in the editor should
-                            // never get here
-}
 
 static void LoadFromSMNoteDataStringWithPlayer(
     NoteData& out, const std::string& sm_note_data, int start, int len,
@@ -316,91 +273,167 @@ void NoteDataUtil::LoadFromSMNoteDataString(
   out.RevalidateATIs(std::vector<int>(), false);
 }
 
-void NoteDataUtil::InsertHoldTails(NoteData& inout) {
-  for (int t = 0; t < inout.GetNumTracks(); t++) {
-    /* Collect the tails to insert in a first pass. We can't insert while
-     * iterating, since inserting into the track invalidates our iterators. */
-    std::vector<std::pair<int, TapNote>> tails;
-    for (NoteData::iterator it = inout.begin(t); it != inout.end(t); ++it) {
-      int row = it->first;
-      const TapNote& tn = it->second;
-      if (tn.type_ != TapNoteType_HoldHead) {
-        continue;
+namespace {
+
+struct HoldTail {
+  int row;
+  int keysound_index;
+};
+
+int CollectHoldTails(
+    const NoteData& nd, std::vector<std::vector<HoldTail>>& track_tails) {
+  const int num_tracks = nd.GetNumTracks();
+  track_tails.assign(num_tracks, {});
+  int last_row = 0;
+  for (int t = 0; t < num_tracks; ++t) {
+    auto& tails = track_tails[t];
+    bool sorted = true;
+    for (auto it = nd.begin(t), end = nd.end(t); it != end; ++it) {
+      if (it->second.type_ == TapNoteType_HoldHead) {
+        ASSERT(it->second.duration_ != 0);
+        const int tail_row = it->first + it->second.duration_;
+        if (tail_row >= 0) {
+          if (!tails.empty() && tail_row <= tails.back().row) {
+            sorted = false;
+          }
+          tails.push_back({tail_row, it->second.keysound_index_});
+        }
       }
-
-      TapNote tail = tn;
-      tail.type_ = TapNoteType_HoldTail;
-
-      /* If iDuration is 0, we'd end up overwriting the head with the tail.
-       * Empty hold notes aren't valid. */
-      ASSERT(tn.duration_ != 0);
-
-      tails.push_back({row + tn.duration_, tail});
     }
-
-    for (const std::pair<int, TapNote>& tail : tails) {
-      inout.SetTapNote(t, tail.first, tail.second);
+    if (!sorted) {
+      std::stable_sort(
+          tails.begin(), tails.end(),
+          [](const HoldTail& a, const HoldTail& b) { return a.row < b.row; });
+      size_t out = 0;
+      for (const HoldTail& tail : tails) {
+        if (out > 0 && tails[out - 1].row == tail.row) {
+          tails[out - 1] = tail;
+        } else {
+          tails[out++] = tail;
+        }
+      }
+      tails.resize(out);
+    }
+    if (nd.begin(t) != nd.end(t)) {
+      last_row = std::max(last_row, std::prev(nd.end(t))->first);
+    }
+    if (!tails.empty()) {
+      last_row = std::max(last_row, tails.back().row);
     }
   }
+  return last_row;
 }
+
+}  // namespace
 
 void NoteDataUtil::GetSMNoteDataString(
     const NoteData& in, std::string& ret, bool include_measure_comments) {
-  // Get note data
-  std::vector<NoteData> parts;
-  float last_beat = -1.0f;
+  struct Part {
+    const NoteData* nd;
+    std::vector<std::vector<HoldTail>> track_tails;
+  };
 
-  SplitCompositeNoteData(in, parts);
-
-  for (NoteData& nd : parts) {
-    InsertHoldTails(nd);
-    last_beat = std::max(last_beat, nd.GetLastBeat());
+  std::vector<NoteData> owned_parts;
+  std::vector<Part> parts;
+  if (!in.IsComposite()) {
+    parts.push_back({&in, {}});
+  } else {
+    SplitCompositeNoteData(in, owned_parts);
+    parts.reserve(owned_parts.size());
+    for (const NoteData& nd : owned_parts) {
+      parts.push_back({&nd, {}});
+    }
   }
 
-  int last_measure = int(last_beat / BEATS_PER_MEASURE);
+  int last_row = 0;
+  for (Part& part : parts) {
+    last_row = std::max(last_row, CollectHoldTails(*part.nd, part.track_tails));
+  }
+  const int last_measure = last_row / ROWS_PER_MEASURE;
 
-  ret = "";
+  ret.clear();
+  ret.reserve(
+      static_cast<size_t>(last_measure + 1) *
+      static_cast<size_t>(in.GetNumTracks() + 1) * 4 * parts.size());
+
   int part_num = 0;
-  for (const NoteData& nd : parts) {
+  for (const Part& part : parts) {
+    const NoteData& nd = *part.nd;
+    const int num_tracks = nd.GetNumTracks();
     if (part_num++ != 0) {
       ret.append("&\n");
     }
-    // Rows are visited in increasing order, so walk each track forward
-    // instead of searching for every row/track cell.
-    std::vector<NoteData::const_iterator> cursors;
-    for (int t = 0; t < nd.GetNumTracks(); ++t) {
-      cursors.push_back(nd.begin(t));
+
+    std::vector<NoteData::const_iterator> note_cursors;
+    std::vector<std::vector<HoldTail>::const_iterator> tail_cursors;
+    note_cursors.reserve(num_tracks);
+    tail_cursors.reserve(num_tracks);
+    for (int t = 0; t < num_tracks; ++t) {
+      note_cursors.push_back(nd.begin(t));
+      tail_cursors.push_back(part.track_tails[t].begin());
     }
+
     for (int m = 0; m <= last_measure; ++m)  // foreach measure
     {
       if (m) {
         ret.append(1, ',');
       }
       if (include_measure_comments) {
-        ret += ssprintf("  // measure %d\n", m);
+        ret.append("  // measure ");
+        ret.append(std::to_string(m));
+        ret.push_back('\n');
       }
-
-      NoteType nt = GetSmallestNoteTypeForMeasure(nd, m);
-      int row_spacing;
-      if (nt == NoteType_Invalid) {
-        row_spacing = 1;
-      } else {
-        row_spacing = std::lrint(NoteTypeToBeat(nt) * ROWS_PER_BEAT);
-      }
-      // (verify first)
-      // iRowSpacing = BeatToNoteRow( NoteTypeToBeat(nt) );
 
       const int measure_start_row = m * ROWS_PER_MEASURE;
-      const int measure_last_row = (m + 1) * ROWS_PER_MEASURE - 1;
+      const int measure_end_row = (m + 1) * ROWS_PER_MEASURE;
 
-      for (int r = measure_start_row; r <= measure_last_row; r += row_spacing) {
-        for (int t = 0; t < nd.GetNumTracks(); ++t) {
-          NoteData::const_iterator& it = cursors[t];
-          while (it != nd.end(t) && it->first < r) {
-            ++it;
+      // Early-exit at row_gcd <= 2: NoteType has no 96th quantization, so both
+      // gcd 2 and gcd 1 map to NOTE_TYPE_192ND (row spacing 1).
+      int row_gcd = ROWS_PER_MEASURE;
+      for (int t = 0; t < num_tracks && row_gcd > 2; ++t) {
+        for (auto it = note_cursors[t], end = nd.end(t);
+             it != end && it->first < measure_end_row && row_gcd > 2; ++it) {
+          row_gcd = std::gcd(row_gcd, it->first);
+        }
+        for (auto it = tail_cursors[t], end = part.track_tails[t].end();
+             it != end && it->row < measure_end_row && row_gcd > 2; ++it) {
+          row_gcd = std::gcd(row_gcd, it->row);
+        }
+      }
+
+      const int row_spacing =
+          BeatToNoteRow(NoteTypeToBeat(GetNoteType(row_gcd)));
+
+      for (int r = measure_start_row; r < measure_end_row; r += row_spacing) {
+        for (int t = 0; t < num_tracks; ++t) {
+          auto& note_it = note_cursors[t];
+          auto& tail_it = tail_cursors[t];
+          const bool has_note = (note_it != nd.end(t) && note_it->first == r);
+          const bool has_tail =
+              (tail_it != part.track_tails[t].end() && tail_it->row == r);
+
+          if (has_tail) {
+            const int keysound_index = tail_it->keysound_index;
+            ++tail_it;
+            if (has_note) {
+              ++note_it;
+            }
+            ret.push_back('3');
+            if (keysound_index >= 0) {
+              ret.push_back('[');
+              ret.append(std::to_string(keysound_index));
+              ret.push_back(']');
+            }
+            continue;
           }
-          const TapNote& tn =
-              (it != nd.end(t) && it->first == r) ? it->second : TAP_EMPTY;
+
+          if (!has_note) {
+            ret.push_back('0');
+            continue;
+          }
+
+          const TapNote& tn = note_it->second;
+          ++note_it;
           char c;
           switch (tn.type_) {
             case TapNoteType_Empty:
@@ -449,7 +482,9 @@ void NoteDataUtil::GetSMNoteDataString(
 
           // hey maybe if we have TapNoteType_Item we can do things here.
           if (tn.keysound_index_ >= 0) {
-            ret.append(ssprintf("[%d]", tn.keysound_index_));
+            ret.push_back('[');
+            ret.append(std::to_string(tn.keysound_index_));
+            ret.push_back(']');
           }
         }
 

@@ -27,9 +27,6 @@ void LightTransformHelper(
  * implemented using only NoteData's primitives; this improves abstraction
  * and makes it much easier to change NoteData internally in the future. */
 namespace NoteDataUtil {
-NoteType GetSmallestNoteTypeForMeasure(const NoteData& nd, int measure_index);
-NoteType GetSmallestNoteTypeInRange(
-    const NoteData& nd, int start_index, int end_index);
 void LoadFromSMNoteDataString(
     NoteData& out, const std::string& sm_note_data, bool composite);
 void GetSMNoteDataString(
@@ -65,7 +62,6 @@ void LoadTransformedLights(
     const NoteData& in, NoteData& out, int new_num_tracks);
 void LoadTransformedLightsFromTwo(
     const NoteData& marquee, const NoteData& bass, NoteData& out);
-void InsertHoldTails(NoteData& inout);
 
 void CalculateRadarValues(
     const NoteData& in, float song_seconds, RadarValues& out);
