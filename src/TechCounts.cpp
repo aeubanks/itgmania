@@ -9,7 +9,7 @@
 #include "LuaBinding.h"
 #include "LuaManager.h"
 #include "RageUtil.h"
-#include "StepParityDatastructs.h"
+#include "StepParity.h"
 
 // 0.176 ~= 1/8th at 175bpm
 // Anything slower isn't counted as a jack
