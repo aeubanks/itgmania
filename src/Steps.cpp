@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -674,6 +675,16 @@ void Steps::CalculateGrooveStatsHash(const NoteData& note_data) {
   groove_stats_hash_version_ = CURRENT_GROOVE_STATS_HASH_VERSION;
 }
 
+static std::string_view TrimView(std::string_view sv) {
+  const std::string_view whitespace = "\r\n\t ";
+  size_t b = sv.find_first_not_of(whitespace);
+  if (b == std::string_view::npos) {
+    return {};
+  }
+  size_t e = sv.find_last_not_of(whitespace);
+  return sv.substr(b, e - b + 1);
+}
+
 std::string Steps::MinimizedChartString(const NoteData& note_data) {
   // We can potentially minimize the chart to get the most compressed
   // form of the actual chart data.
@@ -690,59 +701,73 @@ std::string Steps::MinimizedChartString(const NoteData& note_data) {
   // Instead of calling GetSMNoteData(), call
   // NoteDataUtil::GetSMNoteDataString() to ensure that we have a consistent,
   // valid stepchart representation.
-  std::string sm_note_data = "";
+  std::string sm_note_data;
   NoteDataUtil::GetSMNoteDataString(
       note_data, sm_note_data, /*bIncludeMeasureComments=*/false);
 
-  if (sm_note_data == "") {
+  if (sm_note_data.empty()) {
     return "";
   }
 
-  std::string minimized_note_data = "";
+  std::string minimized_note_data;
+  minimized_note_data.reserve(sm_note_data.size());
 
-  std::vector<std::string> measures;
+  std::vector<std::string_view> lines;
+  const std::string_view data_view(sm_note_data);
+  bool first_measure = true;
 
-  split(sm_note_data, ",", measures, true);
-  for (unsigned m = 0; m < measures.size(); m++) {
-    Trim(measures[m]);
-    bool all_zeroes = true;
-    bool minimal = false;
-    std::vector<std::string> lines;
-    split(measures[m], "\n", lines, true);
-    while (lines.size() > 0 && !minimal && lines.size() % 2 == 0) {
-      // If every other line is all 0s, we can minimize the measure
-      for (unsigned i = 1; i < lines.size(); i += 2) {
-        Trim(lines[i]);
-        if (lines[i].find_first_not_of('0') != std::string::npos) {
+  size_t pos = 0;
+  while (pos < data_view.size()) {
+    size_t comma = data_view.find(',', pos);
+    std::string_view measure = (comma == std::string_view::npos)
+                                   ? data_view.substr(pos)
+                                   : data_view.substr(pos, comma - pos);
+    pos = (comma == std::string_view::npos) ? data_view.size() : comma + 1;
+    if (measure.empty()) {
+      continue;
+    }
+
+    if (!first_measure) {
+      minimized_note_data.append("\n,\n");
+    }
+    first_measure = false;
+
+    measure = TrimView(measure);
+    lines.clear();
+    size_t lpos = 0;
+    while (lpos < measure.size()) {
+      size_t nl = measure.find('\n', lpos);
+      std::string_view line = (nl == std::string_view::npos)
+                                  ? measure.substr(lpos)
+                                  : measure.substr(lpos, nl - lpos);
+      lpos = (nl == std::string_view::npos) ? measure.size() : nl + 1;
+      if (!line.empty()) {
+        lines.push_back(TrimView(line));
+      }
+    }
+
+    size_t stride = 1;
+    size_t count = lines.size();
+    while (count > 0 && (count % 2) == 0) {
+      bool all_zeroes = true;
+      for (size_t i = stride; i < lines.size(); i += stride * 2) {
+        if (lines[i].find_first_not_of('0') != std::string_view::npos) {
           all_zeroes = false;
           break;
         }
       }
-
-      if (all_zeroes) {
-        // Keep the even indices, dropping every other line.
-        for (size_t i = 1; i * 2 < lines.size(); ++i) {
-          lines[i] = std::move(lines[i * 2]);
-        }
-        lines.resize(lines.size() / 2);
-      } else {
-        minimal = true;
+      if (!all_zeroes) {
+        break;
       }
+      stride *= 2;
+      count /= 2;
     }
 
-    // Once the measure has been minimized, make sure all of the lines are
-    // actually trimmed.
-    // (for some reason, the chart returned by GetSMNoteData() have a lot
-    //  of extra newlines)
-    for (unsigned l = 0; l < lines.size(); l++) {
-      Trim(lines[l]);
-    }
-
-    // Then, rejoin the lines together to make a measure,
-    // and add it to minimizedNoteData.
-    minimized_note_data += join("\n", lines);
-    if (m < measures.size() - 1) {
-      minimized_note_data += "\n,\n";
+    for (size_t i = 0; i < lines.size(); i += stride) {
+      if (i > 0) {
+        minimized_note_data.push_back('\n');
+      }
+      minimized_note_data.append(lines[i]);
     }
   }
   return minimized_note_data;
