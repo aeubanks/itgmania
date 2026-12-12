@@ -17,16 +17,130 @@
 #include "TimingSegments.h"
 #include "global.h"
 
-static void EraseSegment(
-    std::vector<TimingSegment*>& segs, int index, TimingSegment* cur);
 static const int INVALID_INDEX = -1;
 
-TimingSegment* GetSegmentAtRow(int note_row, TimingSegmentType tst);
+static void EraseSegment(
+    std::vector<TimingSegment*>& segs, int index, TimingSegment* cur) {
+  segs.erase(segs.begin() + index);
+  RageUtil::SafeDelete(cur);
+}
+
+static bool IsOptionalIndefinite(TimingSegmentType tst) {
+  switch (tst) {
+    case SEGMENT_TIME_SIG:
+    case SEGMENT_TICKCOUNT:
+    case SEGMENT_COMBO:
+    case SEGMENT_LABEL:
+    case SEGMENT_SPEED:
+    case SEGMENT_SCROLL:
+      return true;
+    case SEGMENT_BPM:
+    case SEGMENT_STOP:
+    case SEGMENT_DELAY:
+    case SEGMENT_WARP:
+    case SEGMENT_FAKE:
+    case NUM_TimingSegmentType:
+    case TimingSegmentType_Invalid:
+      return false;
+  }
+  FAIL_M(ssprintf("Invalid TimingSegmentType %d", tst));
+}
+
+static bool IsDefaultSegmentValue(const TimingSegment& seg) {
+  switch (seg.GetType()) {
+    case SEGMENT_TIME_SIG: {
+      const TimeSignatureSegment* ts = ToTimeSignature(&seg);
+      return ts->GetNum() == 4 && ts->GetDen() == 4;
+    }
+    case SEGMENT_TICKCOUNT:
+      return ToTickcount(&seg)->GetTicks() ==
+             TickcountSegment::kDefaultTickCount;
+    case SEGMENT_COMBO: {
+      const ComboSegment* c = ToCombo(&seg);
+      return c->GetCombo() == 1 && c->GetMissCombo() == 1;
+    }
+    case SEGMENT_LABEL:
+      return ToLabel(&seg)->GetLabel() == LabelSegment::kDefaultLabel;
+    case SEGMENT_SPEED: {
+      const SpeedSegment* s = ToSpeed(&seg);
+      return s->AreEqual(s->GetRatio(), 1.0f) &&
+             s->AreEqual(s->GetDelay(), 0.0f) &&
+             s->GetUnit() == SpeedSegment::UNIT_BEATS;
+    }
+    case SEGMENT_SCROLL:
+      return seg.AreEqual(ToScroll(&seg)->GetRatio(), 1.0f);
+    case SEGMENT_BPM:
+    case SEGMENT_STOP:
+    case SEGMENT_DELAY:
+    case SEGMENT_WARP:
+    case SEGMENT_FAKE:
+    case NUM_TimingSegmentType:
+    case TimingSegmentType_Invalid:
+      return false;
+  }
+  FAIL_M(ssprintf("Invalid TimingSegmentType %d", seg.GetType()));
+}
+
+static TimingSegment* MakeDefaultSegment(TimingSegmentType tst) {
+  switch (tst) {
+    case SEGMENT_TIME_SIG:
+      return new TimeSignatureSegment(0, 4, 4);
+    case SEGMENT_TICKCOUNT:
+      return new TickcountSegment(0, TickcountSegment::kDefaultTickCount);
+    case SEGMENT_COMBO:
+      return new ComboSegment(0, 1, 1);
+    case SEGMENT_LABEL:
+      return new LabelSegment(0, LabelSegment::kDefaultLabel);
+    case SEGMENT_SPEED:
+      return new SpeedSegment(0, 1.0f, 0.0f, SpeedSegment::UNIT_BEATS);
+    case SEGMENT_SCROLL:
+      return new ScrollSegment(0, 1.0f);
+    case SEGMENT_BPM:
+    case SEGMENT_STOP:
+    case SEGMENT_DELAY:
+    case SEGMENT_WARP:
+    case SEGMENT_FAKE:
+    case NUM_TimingSegmentType:
+    case TimingSegmentType_Invalid:
+      break;
+  }
+  FAIL_M(ssprintf("No default segment for type %d", tst));
+}
+
+// Enforce the canonical invariant for optional indefinite segments:
+// either empty (implicit default everywhere), or starts at row <= 0 with no
+// adjacent equal values and no sole row-0 default segment.
+static void CanonicalizeOptionalIndefinite(
+    TimingSegmentType tst, std::vector<TimingSegment*>& segs) {
+  if (!IsOptionalIndefinite(tst) || segs.empty()) {
+    return;
+  }
+  for (size_t i = 1; i < segs.size();) {
+    if ((*segs[i]) == (*segs[i - 1])) {
+      EraseSegment(segs, static_cast<int>(i), segs[i]);
+    } else {
+      ++i;
+    }
+  }
+  if (segs[0]->GetRow() > 0) {
+    if (IsDefaultSegmentValue(*segs[0])) {
+      segs[0]->SetRow(0);
+    } else {
+      segs.insert(segs.begin(), MakeDefaultSegment(tst));
+    }
+  }
+  if (segs.size() == 1 && IsDefaultSegmentValue(*segs[0])) {
+    EraseSegment(segs, 0, segs[0]);
+  }
+}
 
 TimingData::TimingData(float offset)
     : beat0_offset_in_seconds_(offset), beat0_group_offset_in_seconds_(0.0f) {}
 
 void TimingData::Copy(const TimingData& cpy) {
+  if (this == &cpy) {
+    return;
+  }
   /* de-allocate any old pointers we had */
   Clear();
 
@@ -35,10 +149,11 @@ void TimingData::Copy(const TimingData& cpy) {
   file_ = cpy.file_;
 
   FOREACH_TimingSegmentType(tst) {
-    const std::vector<TimingSegment*>& segs = cpy.timing_segments_[tst];
-
-    for (unsigned i = 0; i < segs.size(); ++i) {
-      AddSegment(segs[i]);
+    const std::vector<TimingSegment*>& src = cpy.timing_segments_[tst];
+    std::vector<TimingSegment*>& dst = timing_segments_[tst];
+    dst.reserve(src.size());
+    for (const TimingSegment* seg : src) {
+      dst.push_back(seg->Copy());
     }
   }
 }
@@ -56,23 +171,9 @@ void TimingData::Clear() {
   }
 }
 
-bool TimingData::IsSafeFullTiming() {
-  static std::vector<TimingSegmentType> needed_segments;
-  if (needed_segments.empty()) {
-    needed_segments.push_back(SEGMENT_BPM);
-    needed_segments.push_back(SEGMENT_TIME_SIG);
-    needed_segments.push_back(SEGMENT_TICKCOUNT);
-    needed_segments.push_back(SEGMENT_COMBO);
-    needed_segments.push_back(SEGMENT_LABEL);
-    needed_segments.push_back(SEGMENT_SPEED);
-    needed_segments.push_back(SEGMENT_SCROLL);
-  }
-  for (size_t s = 0; s < needed_segments.size(); ++s) {
-    if (timing_segments_[needed_segments[s]].empty()) {
-      return false;
-    }
-  }
-  return true;
+bool TimingData::IsSafeFullTiming() const {
+  return !timing_segments_[SEGMENT_BPM].empty() &&
+         timing_segments_[SEGMENT_BPM][0]->GetRow() == 0;
 }
 
 TimingData::~TimingData() { Clear(); }
@@ -97,24 +198,48 @@ bool TimingData::empty() const {
   return true;
 }
 
+void TimingData::SetTimingSegments(
+    TimingSegmentType tst, std::vector<TimingSegment*>&& segs) {
+  InvalidateLookups();
+  std::vector<TimingSegment*>& dst = timing_segments_[tst];
+  for (TimingSegment* seg : dst) {
+    RageUtil::SafeDelete(seg);
+  }
+  dst = std::move(segs);
+  CanonicalizeOptionalIndefinite(tst, dst);
+}
+
+void TimingData::SegmentClipboard::Clear() {
+  for (TimingSegment* seg : segments_) {
+    RageUtil::SafeDelete(seg);
+  }
+  segments_.clear();
+}
+
 void TimingData::CopyRange(
-    int start_row, int end_row, TimingSegmentType copy_type, int dest_row,
-    TimingData& dest) const {
-  int row_offset = dest_row - start_row;
+    int start_row, int end_row, TimingSegmentType copy_type,
+    SegmentClipboard& dest) const {
+  dest.Clear();
   FOREACH_TimingSegmentType(seg_type) {
     if (seg_type == copy_type || copy_type == TimingSegmentType_Invalid) {
       const std::vector<TimingSegment*>& segs = GetTimingSegments(seg_type);
-      for (size_t i = 0; i < segs.size(); ++i) {
-        if (segs[i]->GetRow() >= start_row && segs[i]->GetRow() <= end_row) {
-          TimingSegment* copy = segs[i]->Copy();
-          copy->SetRow(segs[i]->GetRow() + row_offset);
-          dest.AddSegment(copy);
-          // TimingSegment::Copy creates a new segment with new, and
-          // AddSegment copies it again, so delete the temp. -Kyz
-          delete copy;
+      for (const TimingSegment* seg : segs) {
+        if (seg->GetRow() >= start_row && seg->GetRow() <= end_row) {
+          TimingSegment* copy = seg->Copy();
+          copy->SetRow(seg->GetRow() - start_row);
+          dest.segments_.push_back(copy);
         }
       }
     }
+  }
+}
+
+void TimingData::PasteRange(int dest_row, const SegmentClipboard& src) {
+  for (const TimingSegment* seg : src.segments_) {
+    TimingSegment* copy = seg->Copy();
+    copy->SetRow(seg->GetRow() + dest_row);
+    AddSegment(*copy);
+    delete copy;
   }
 }
 
@@ -124,7 +249,7 @@ void TimingData::ShiftRange(
   InvalidateLookups();
   FOREACH_TimingSegmentType(seg_type) {
     if (seg_type == shift_type || shift_type == TimingSegmentType_Invalid) {
-      std::vector<TimingSegment*>& segs = GetTimingSegments(seg_type);
+      std::vector<TimingSegment*>& segs = timing_segments_[seg_type];
       int first_row = std::min(start_row, start_row + shift_amount);
       int last_row = std::max(end_row, end_row + shift_amount);
       int first_affected = GetSegmentIndexAtRow(seg_type, first_row);
@@ -178,6 +303,7 @@ void TimingData::ShiftRange(
           }
         }
       }
+      CanonicalizeOptionalIndefinite(seg_type, segs);
     }
   }
 }
@@ -187,7 +313,7 @@ void TimingData::ClearRange(
   InvalidateLookups();
   FOREACH_TimingSegmentType(seg_type) {
     if (seg_type == clear_type || clear_type == TimingSegmentType_Invalid) {
-      std::vector<TimingSegment*>& segs = GetTimingSegments(seg_type);
+      std::vector<TimingSegment*>& segs = timing_segments_[seg_type];
       int first_affected = GetSegmentIndexAtRow(seg_type, start_row);
       int last_affected = GetSegmentIndexAtRow(seg_type, end_row);
       if (first_affected == INVALID_INDEX) {
@@ -200,6 +326,7 @@ void TimingData::ClearRange(
           EraseSegment(segs, index, segs[index]);
         }
       }
+      CanonicalizeOptionalIndefinite(seg_type, segs);
     }
   }
 }
@@ -219,7 +346,7 @@ void TimingData::GetActualBPM(
 
 float TimingData::GetNextSegmentBeatAtRow(
     TimingSegmentType tst, int row) const {
-  const std::vector<TimingSegment*> segs = GetTimingSegments(tst);
+  const std::vector<TimingSegment*>& segs = GetTimingSegments(tst);
   for (unsigned i = 0; i < segs.size(); i++) {
     if (segs[i]->GetRow() <= row) {
       continue;
@@ -232,7 +359,7 @@ float TimingData::GetNextSegmentBeatAtRow(
 float TimingData::GetPreviousSegmentBeatAtRow(
     TimingSegmentType tst, int row) const {
   float backup = -1;
-  const std::vector<TimingSegment*> segs = GetTimingSegments(tst);
+  const std::vector<TimingSegment*>& segs = GetTimingSegments(tst);
   for (unsigned i = 0; i < segs.size(); i++) {
     if (segs[i]->GetRow() >= row) {
       break;
@@ -244,34 +371,17 @@ float TimingData::GetPreviousSegmentBeatAtRow(
 
 int TimingData::GetSegmentIndexAtRow(TimingSegmentType tst, int row) const {
   const std::vector<TimingSegment*>& segs = GetTimingSegments(tst);
-
   if (segs.empty()) {
     return INVALID_INDEX;
   }
-
-  int min = 0, max = segs.size() - 1;
-  int l = min, r = max;
-  while (l <= r) {
-    int m = (l + r) / 2;
-    if ((m == min || segs[m]->GetRow() <= row) &&
-        (m == max || row < segs[m + 1]->GetRow())) {
-      return m;
-    } else if (segs[m]->GetRow() <= row) {
-      l = m + 1;
-    } else {
-      r = m - 1;
-    }
+  auto it = std::upper_bound(
+      segs.begin(), segs.end(), row,
+      [](int r, const TimingSegment* s) { return r < s->GetRow(); });
+  if (it == segs.begin()) {
+    return 0;
   }
-
-  // iRow is before the first segment of type tst
-  return INVALID_INDEX;
+  return static_cast<int>(std::distance(segs.begin(), it) - 1);
 }
-
-struct ts_less {
-  bool operator()(const TimingSegment* x, const TimingSegment* y) const {
-    return (*x) < (*y);
-  }
-};
 
 bool TimingData::IsWarpAtRow(int note_row) const {
   const std::vector<TimingSegment*>& warps = GetTimingSegments(SEGMENT_WARP);
@@ -318,53 +428,19 @@ bool TimingData::IsFakeAtRow(int note_row) const {
   return false;
 }
 
-/* DummySegments: since our model relies on being able to get a segment at will,
- * whether one exists or not, we have a bunch of dummies to return if there is
- * no segment. It's kind of kludgy, but when we have functions making
- * indiscriminate calls to get segments at arbitrary rows, I think it's the
- * best solution we've got for now.
- *
- * Note that types whose SegmentEffectAreas are "Indefinite" are nullptr here,
- * because they should never need to be used; we always have at least one such
- * segment in the TimingData, and if not, we'll crash anyway. -- vyhd */
-static const TimingSegment* DummySegments[NUM_TimingSegmentType] = {
-    nullptr,  // BPMSegment
-    new StopSegment, new DelaySegment,
-    nullptr,  // TimeSignatureSegment
-    new WarpSegment,
-    nullptr,  // LabelSegment
-    nullptr,  // TickcountSegment
-    nullptr,  // ComboSegment
-    nullptr,  // SpeedSegment
-    nullptr,  // ScrollSegment
-    new FakeSegment};
-
 const TimingSegment* TimingData::GetSegmentAtRow(
     int note_row, TimingSegmentType tst) const {
   const std::vector<TimingSegment*>& segments = GetTimingSegments(tst);
-
   if (segments.empty()) {
-    return DummySegments[tst];
+    return nullptr;
   }
 
   int index = GetSegmentIndexAtRow(tst, note_row);
   const TimingSegment* seg = segments[index];
-
-  switch (seg->GetEffectType()) {
-    case SegmentEffectType_Indefinite: {
-      // this segment is in effect at this row
-      return seg;
-    }
-    default: {
-      // if the returned segment isn't exactly on this row,
-      // we don't want it, return a dummy instead
-      if (seg->GetRow() == note_row) {
-        return seg;
-      } else {
-        return DummySegments[tst];
-      }
-    }
+  if (seg->GetEffectType() == SegmentEffectType_Indefinite) {
+    return seg;
   }
+  return seg->GetRow() == note_row ? seg : nullptr;
 }
 
 TimingSegment* TimingData::GetSegmentAtRow(
@@ -373,39 +449,72 @@ TimingSegment* TimingData::GetSegmentAtRow(
       static_cast<const TimingData*>(this)->GetSegmentAtRow(note_row, tst));
 }
 
-static void EraseSegment(
-    std::vector<TimingSegment*>& segs, int index, TimingSegment* cur) {
-  segs.erase(segs.begin() + index);
-  RageUtil::SafeDelete(cur);
+void TimingData::AdjustBPSAtBeat(float beat, float delta_bps) {
+  if (delta_bps == 0.0f) {
+    return;
+  }
+  TimingSegment* t = GetSegmentAtRow(BeatToNoteRow(beat), SEGMENT_BPM);
+  if (t != nullptr) {
+    BPMSegment* seg = ToBPM(t);
+    seg->SetBPS(seg->GetBPS() + delta_bps);
+    InvalidateLookups();
+  }
 }
 
-// NOTE: the pointer we're passed is a reference to a temporary,
+// NOTE: the segment we're passed is typically a temporary,
 // so we must deep-copy it (with ::Copy) for new allocations.
-void TimingData::AddSegment(const TimingSegment* seg) {
+void TimingData::AddSegment(const TimingSegment& seg) {
   InvalidateLookups();
 
-  TimingSegmentType tst = seg->GetType();
+  TimingSegmentType tst = seg.GetType();
   std::vector<TimingSegment*>& segs = timing_segments_[tst];
 
-  // OPTIMIZATION: if this is our first segment, push and return.
+  // OPTIMIZATION: if this is our first segment, handle directly and return.
   if (segs.empty()) {
-    segs.push_back(seg->Copy());
+    if (!seg.IsNotable()) {
+      return;
+    }
+    if (IsOptionalIndefinite(tst)) {
+      if (IsDefaultSegmentValue(seg)) {
+        return;
+      }
+      if (seg.GetRow() > 0) {
+        segs.push_back(MakeDefaultSegment(tst));
+      }
+    }
+    segs.push_back(seg.Copy());
     return;
   }
 
-  int index = GetSegmentIndexAtRow(tst, seg->GetRow());
+  // Handle insertion before the first existing segment explicitly, since
+  // GetSegmentIndexAtRow clamps rows before segs[0] to index 0.
+  if (seg.GetRow() < segs[0]->GetRow()) {
+    if (!seg.IsNotable()) {
+      return;
+    }
+    if (seg.GetEffectType() == SegmentEffectType_Indefinite &&
+        seg == (*segs[0])) {
+      segs[0]->SetRow(seg.GetRow());
+    } else {
+      segs.insert(segs.begin(), seg.Copy());
+    }
+    CanonicalizeOptionalIndefinite(tst, segs);
+    return;
+  }
+
+  int index = GetSegmentIndexAtRow(tst, seg.GetRow());
   ASSERT(index != INVALID_INDEX);
   TimingSegment* cur = segs[index];
 
-  bool is_notable = seg->IsNotable();
-  bool on_same_row = seg->GetRow() == cur->GetRow();
+  bool is_notable = seg.IsNotable();
+  bool on_same_row = seg.GetRow() == cur->GetRow();
 
   // ignore changes that are zero and don't overwrite an existing segment
   if (!is_notable && !on_same_row) {
     return;
   }
 
-  switch (seg->GetEffectType()) {
+  switch (seg.GetEffectType()) {
     case SegmentEffectType_Row:
     case SegmentEffectType_Range: {
       // if we're overwriting a change with a non-notable
@@ -414,62 +523,39 @@ void TimingData::AddSegment(const TimingSegment* seg) {
         EraseSegment(segs, index, cur);
         return;
       }
-
       break;
     }
     case SegmentEffectType_Indefinite: {
-      TimingSegment* prev = cur;
+      TimingSegment* prev = (on_same_row && index > 0) ? segs[index - 1] : cur;
+      TimingSegment* next = (static_cast<size_t>(index) + 1 < segs.size())
+                                ? segs[index + 1]
+                                : nullptr;
 
-      // get the segment before last; if we're on the same
-      // row, get the segment in effect before 'cur'
-      if (on_same_row && index > 0) {
-        prev = segs[index - 1];
-      }
-
-      // If there is another segment after this one, it might become
-      // redundant when this one is inserted.
-      // If the next segment is redundant, we want to move its starting row
-      // to the row the new segment is being added at instead of erasing it
-      // and adding the new segment.
-      // If the new segment is also redundant, erase the next segment because
-      // that effectively moves it back to the prev segment. -Kyz
-      if (static_cast<size_t>(index) < segs.size() - 1) {
-        TimingSegment* next = segs[index + 1];
-        if ((*seg) == (*next)) {
-          // The segment after this new one is redundant.
-          if ((*seg) == (*prev)) {
-            // This new segment is redundant.  Erase the next segment and
-            // ignore this new one.
-            EraseSegment(segs, index + 1, next);
-            if (prev != cur) {
-              EraseSegment(segs, index, cur);
-            }
-            return;
-          } else {
-            // Move the next segment's start back to this row.
-            next->SetRow(seg->GetRow());
-            if (prev != cur) {
-              EraseSegment(segs, index, cur);
-            }
-            return;
-          }
-        } else {
-          // if true, this is redundant segment change
-          if ((*prev) == (*seg)) {
-            if (prev != cur) {
-              EraseSegment(segs, index, cur);
-            }
-            return;
-          }
-        }
-      } else {
-        // if true, this is redundant segment change
-        if ((*prev) == (*seg)) {
+      // If there is another segment after this one, it might become redundant
+      // when this one is inserted. Move its start back to this row (or erase
+      // it if the new segment is also redundant with prev). -Kyz
+      if (next != nullptr && seg == (*next)) {
+        if (seg == (*prev)) {
+          EraseSegment(segs, index + 1, next);
           if (prev != cur) {
             EraseSegment(segs, index, cur);
           }
-          return;
+        } else {
+          next->SetRow(seg.GetRow());
+          if (on_same_row) {
+            EraseSegment(segs, index, cur);
+          }
         }
+        CanonicalizeOptionalIndefinite(tst, segs);
+        return;
+      }
+
+      if ((*prev) == seg) {
+        if (prev != cur) {
+          EraseSegment(segs, index, cur);
+          CanonicalizeOptionalIndefinite(tst, segs);
+        }
+        return;
       }
       break;
     }
@@ -478,30 +564,28 @@ void TimingData::AddSegment(const TimingSegment* seg) {
   }
 
   // the segment at or before this row is equal to the new one; ignore it
-  if (on_same_row && (*cur) == (*seg)) {
+  if (on_same_row && (*cur) == seg) {
     return;
   }
 
-  // Copy() the segment (which allocates a new segment), assign it
-  // to the position of the old one, then delete the old pointer.
-  TimingSegment* cpy = seg->Copy();
+  TimingSegment* cpy = seg.Copy();
 
   if (on_same_row) {
-    // delete the existing pointer and replace it
     RageUtil::SafeDelete(cur);
     segs[index] = cpy;
   } else {
-    // copy and insert a new segment
-    std::vector<TimingSegment*>::iterator it;
-    it = upper_bound(segs.begin(), segs.end(), cpy, ts_less());
-    segs.insert(it, cpy);
+    segs.insert(segs.begin() + index + 1, cpy);
   }
+  CanonicalizeOptionalIndefinite(tst, segs);
 }
 
 bool TimingData::DoesLabelExist(const std::string& label) const {
   const std::vector<TimingSegment*>& labels = GetTimingSegments(SEGMENT_LABEL);
-  for (unsigned i = 0; i < labels.size(); i++) {
-    if (ToLabel(labels[i])->GetLabel() == label) {
+  if (labels.empty()) {
+    return label == LabelSegment::kDefaultLabel;
+  }
+  for (const TimingSegment* seg : labels) {
+    if (ToLabel(seg)->GetLabel() == label) {
       return true;
     }
   }
@@ -803,10 +887,12 @@ void TimingData::ScaleRegion(
   int length = end_index - start_index;
   int new_length = std::lrint(scale * length);
 
-  FOREACH_TimingSegmentType(tst) for (unsigned j = 0;
-                                      j < timing_segments_[tst].size(); j++)
-      timing_segments_[tst][j]
-          ->Scale(start_index, length, new_length);
+  FOREACH_TimingSegmentType(tst) {
+    for (unsigned j = 0; j < timing_segments_[tst].size(); j++) {
+      timing_segments_[tst][j]->Scale(start_index, length, new_length);
+    }
+    CanonicalizeOptionalIndefinite(tst, timing_segments_[tst]);
+  }
 
   // adjust BPM changes to preserve timing
   if (adjust_bpm) {
@@ -846,14 +932,18 @@ void TimingData::InsertRows(int start_row, int rows_to_add) {
     }
   }
 
-  if (start_row == 0) {
-    /* If we're shifting up at the beginning, we just shifted up the first
-     * BPMSegment. That segment must always begin at 0. */
-    std::vector<TimingSegment*>& bpms = timing_segments_[SEGMENT_BPM];
-    ASSERT_M(
-        bpms.size() > 0,
-        "There must be at least one BPM Segment in the chart!");
-    bpms[0]->SetRow(0);
+  if (start_row <= 0) {
+    /* If we're shifting up at or before row 0, keep the first segment of every
+     * non-empty indefinite type pinned to row 0 (without overwriting segments
+     * that remain at a negative row). */
+    FOREACH_TimingSegmentType(tst) {
+      std::vector<TimingSegment*>& segs = timing_segments_[tst];
+      if (!segs.empty() &&
+          segs[0]->GetEffectType() == SegmentEffectType_Indefinite &&
+          segs[0]->GetRow() > 0) {
+        segs[0]->SetRow(0);
+      }
+    }
   }
 }
 
@@ -861,6 +951,10 @@ void TimingData::InsertRows(int start_row, int rows_to_add) {
 void TimingData::DeleteRows(int start_row, int rows_to_delete) {
   InvalidateLookups();
   FOREACH_TimingSegmentType(tst) {
+    std::vector<TimingSegment*>& segs = timing_segments_[tst];
+    if (segs.empty()) {
+      continue;
+    }
     // Don't delete the indefinite segments that are still in effect
     // at the end row; rather, shift them so they start there.
     TimingSegment* end = GetSegmentAtRow(start_row + rows_to_delete, tst);
@@ -876,7 +970,6 @@ void TimingData::DeleteRows(int start_row, int rows_to_delete) {
     }
 
     // Now delete and shift up
-    std::vector<TimingSegment*>& segs = timing_segments_[tst];
     for (unsigned j = 0; j < segs.size(); j++) {
       TimingSegment* seg = segs[j];
       // Before deleted region:
@@ -885,7 +978,7 @@ void TimingData::DeleteRows(int start_row, int rows_to_delete) {
       }
       // Inside deleted region:
       if (seg->GetRow() < start_row + rows_to_delete) {
-        segs.erase(segs.begin() + j, segs.begin() + j + 1);
+        EraseSegment(segs, j, seg);
         --j;
         continue;
       }
@@ -893,16 +986,14 @@ void TimingData::DeleteRows(int start_row, int rows_to_delete) {
       // After deleted regions:
       seg->SetRow(seg->GetRow() - rows_to_delete);
     }
+    CanonicalizeOptionalIndefinite(tst, segs);
   }
 }
 
 float TimingData::GetDisplayedSpeedPercent(
     float song_beat, float music_seconds) const {
   const std::vector<TimingSegment*>& speeds = GetTimingSegments(SEGMENT_SPEED);
-  if (speeds.size() == 0) {
-#ifdef DEBUG
-    LOG->Trace("No speed segments found: using default value.");
-#endif
+  if (speeds.empty()) {
     return 1.0f;
   }
 
@@ -922,11 +1013,11 @@ float TimingData::GetDisplayedSpeedPercent(
                GetDelayAtBeat(start_beat + seg->GetDelay());
   }
 
-  SpeedSegment* first = ToSpeed(speeds[0]);
+  const SpeedSegment* first = ToSpeed(speeds[0]);
 
-  if ((index == 0 && first->GetDelay() > 0.0) && cur_time < start_time) {
+  if ((index == 0 && first->GetDelay() > 0.0f) && cur_time < start_time) {
     return 1.0f;
-  } else if (end_time >= cur_time && (index > 0 || first->GetDelay() > 0.0)) {
+  } else if (end_time >= cur_time && (index > 0 || first->GetDelay() > 0.0f)) {
     const float prior_speed =
         (index == 0) ? 1 : ToSpeed(speeds[index - 1])->GetRatio();
 
@@ -950,8 +1041,9 @@ void TimingData::TidyUpData(bool allow_empty) {
   }
   InvalidateLookups();
 
-  // If there are no BPM segments, provide a default.
   auto& segs = timing_segments_;
+
+  // If there are no BPM segments, provide a default.
   if (segs[SEGMENT_BPM].empty()) {
     LOG->UserLog("Song file", file_, "has no BPM segments, default provided.");
     AddSegment(BPMSegment(0, 60));
@@ -961,93 +1053,58 @@ void TimingData::TidyUpData(bool allow_empty) {
   if (segs[SEGMENT_BPM][0]->GetRow() != 0) {
     segs[SEGMENT_BPM][0]->SetRow(0);
   }
-
-  // If no time signature specified, assume default time for the whole song.
-  if (segs[SEGMENT_TIME_SIG].empty()) {
-    AddSegment(TimeSignatureSegment(0));
-  }
-
-  // Likewise, if no tickcount signature is specified, assume 4 ticks
-  // per beat for the entire song. The default of 4 is chosen more
-  // for compatibility with the main Pump series than anything else.
-  // (TickcountSegment's constructor handles that now. -- vyhd)
-  if (segs[SEGMENT_TICKCOUNT].empty()) {
-    AddSegment(TickcountSegment(0));
-  }
-
-  // Have a default combo segment of one just in case.
-  if (segs[SEGMENT_COMBO].empty()) {
-    AddSegment(ComboSegment(0));
-  }
-
-  // Have a default label segment just in case.
-  if (segs[SEGMENT_LABEL].empty()) {
-    AddSegment(LabelSegment(0, "Song Start"));
-  }
-
-  // Always be sure there is a starting speed.
-  if (segs[SEGMENT_SPEED].empty()) {
-    AddSegment(SpeedSegment(0));
-  }
-
-  // Always be sure there is a starting scrolling factor.
-  if (segs[SEGMENT_SCROLL].empty()) {
-    AddSegment(ScrollSegment(0));
-  }
 }
 
 bool TimingData::HasSpeedChanges() const {
   const std::vector<TimingSegment*>& speeds = GetTimingSegments(SEGMENT_SPEED);
-  return (speeds.size() > 1 || ToSpeed(speeds[0])->GetRatio() != 1);
+  return !speeds.empty() &&
+         (speeds.size() > 1 || ToSpeed(speeds[0])->GetRatio() != 1);
 }
 
 bool TimingData::HasScrollChanges() const {
-  const std::vector<TimingSegment*>& scrolls =
-      GetTimingSegments(SEGMENT_SCROLL);
-  return (scrolls.size() > 1 || ToScroll(scrolls[0])->GetRatio() != 1);
+  return !GetTimingSegments(SEGMENT_SCROLL).empty();
 }
 
 void TimingData::NoteRowToMeasureAndBeat(
     int note_row, int& measure_index_out, int& beat_index_out,
     int& rows_remainder) const {
   measure_index_out = 0;
-  const std::vector<TimingSegment*>& t_sigs =
-      GetTimingSegments(SEGMENT_TIME_SIG);
-  for (unsigned i = 0; i < t_sigs.size(); i++) {
-    TimeSignatureSegment* cur_sig = ToTimeSignature(t_sigs[i]);
-    int segment_end_row =
-        (i + 1 == t_sigs.size()) ? INT_MAX : t_sigs[i + 1]->GetRow();
+  bool found = false;
+  ForEachTimeSignatureRange(INT_MAX, [&](const TimeSignatureRange& range) {
+    int rows_per_measure_this_segment = range.GetNoteRowsPerMeasure();
 
-    int rows_per_measure_this_segment = cur_sig->GetNoteRowsPerMeasure();
-
-    if (note_row < segment_end_row) {
-      // iNoteRow lands in this segment
-      int num_rows_this_segment = note_row - cur_sig->GetRow();
+    if (note_row < range.end_row) {
+      // note_row lands in this segment
+      int num_rows_this_segment = note_row - range.start_row;
       int num_measures_this_segment =
-          (num_rows_this_segment) /
+          num_rows_this_segment /
           rows_per_measure_this_segment;  // don't round up
       measure_index_out += num_measures_this_segment;
       int num_rows_this_measure =
           num_rows_this_segment % rows_per_measure_this_segment;
       beat_index_out = num_rows_this_measure / ROWS_PER_BEAT;
       rows_remainder = num_rows_this_measure % ROWS_PER_BEAT;
-      return;
-    } else {
-      // iNoteRow lands after this segment
-      int num_rows_this_segment = segment_end_row - cur_sig->GetRow();
-      int num_measures_this_segment =
-          (num_rows_this_segment + rows_per_measure_this_segment - 1) /
-          rows_per_measure_this_segment;  // round up
-      measure_index_out += num_measures_this_segment;
+      found = true;
+      return false;
     }
-  }
 
-  FAIL_M("Failed to get measure and beat for note row");
+    // note_row lands after this segment
+    int num_rows_this_segment = range.end_row - range.start_row;
+    int num_measures_this_segment =
+        (num_rows_this_segment + rows_per_measure_this_segment - 1) /
+        rows_per_measure_this_segment;  // round up
+    measure_index_out += num_measures_this_segment;
+    return true;
+  });
+
+  if (!found) {
+    FAIL_M("Failed to get measure and beat for note row");
+  }
 }
 
 std::vector<std::string> TimingData::ToVectorString(
     TimingSegmentType tst, int dec) const {
-  const std::vector<TimingSegment*> segs = GetTimingSegments(tst);
+  const std::vector<TimingSegment*>& segs = GetTimingSegments(tst);
   std::vector<std::string> ret;
 
   for (unsigned i = 0; i < segs.size(); i++) {
@@ -1069,7 +1126,7 @@ void TimingSegmentSetToLuaTable(
     TimingData* td, TimingSegmentType tst, lua_State* L);
 void TimingSegmentSetToLuaTable(
     TimingData* td, TimingSegmentType tst, lua_State* L) {
-  const std::vector<TimingSegment*> segs = td->GetTimingSegments(tst);
+  const std::vector<TimingSegment*>& segs = td->GetTimingSegments(tst);
   lua_createtable(L, segs.size(), 0);
   if (tst == SEGMENT_LABEL) {
     for (size_t i = 0; i < segs.size(); ++i) {

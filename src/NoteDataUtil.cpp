@@ -2915,25 +2915,20 @@ unsigned int NoteDataUtil::GetTotalHoldTicks(
   unsigned int ret = 0;
   // Last row must be included. -- Matt
   int end = nd->GetLastRow() + 1;
-  std::vector<TimingSegment*> segments =
-      td->GetTimingSegments(SEGMENT_TICKCOUNT);
-  // We start with the LAST TimingSegment and work our way backwards.
-  // This way we can continually update end instead of having to lookup when
-  // the next segment starts.
-  for (int i = segments.size() - 1; i >= 0; i--) {
-    TickcountSegment* ts = (TickcountSegment*)segments[i];
-    if (ts->GetTicks() > 0) {
-      // Jump to each point where holds would tick and add the number of holds
-      // there to ret.
-      for (int j = ts->GetRow(); j < end; j += ROWS_PER_BEAT / ts->GetTicks()) {
-        // 1 tick per row.
-        if (nd->GetNumTracksHeldAtRow(j) > 0) {
-          ret++;
-        }
+  td->ForEachTickcountRange(end, [&](const TimingData::TickcountRange& range) {
+    if (range.ticks <= 0) {
+      return;
+    }
+    // Jump to each point where holds would tick and add the number of
+    // holds there to ret.
+    for (int j = range.start_row; j < range.end_row;
+         j += ROWS_PER_BEAT / range.ticks) {
+      // 1 tick per row.
+      if (nd->GetNumTracksHeldAtRow(j) > 0) {
+        ret++;
       }
     }
-    end = ts->GetRow();
-  }
+  });
   return ret;
 }
 

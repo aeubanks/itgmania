@@ -1102,45 +1102,41 @@ void NoteField::DrawPrimitives() {
   // Draw beat bars
   if ((GAMESTATE->IsEditing() || show_beat_bars_) && p_timing != nullptr &&
       !suppress_shared_overlays) {
-    const std::vector<TimingSegment*>& t_sigs = *segs[SEGMENT_TIME_SIG];
     int measure_index = 0;
-    for (size_t i = 0; i < t_sigs.size(); i++) {
-      const TimeSignatureSegment* ts = ToTimeSignature(t_sigs[i]);
-      int segment_end_row = (i + 1 == t_sigs.size())
-                                ? field_render_args_.last_row_
-                                : t_sigs[i + 1]->GetRow();
+    p_timing->ForEachTimeSignatureRange(
+        field_render_args_.last_row_,
+        [&](const TimingData::TimeSignatureRange& range) {
+          // beat bars every 16th note
+          int draw_beat_bars_every_rows =
+              BeatToNoteRow(((float)range.den) / 4) / 4;
 
-      // beat bars every 16th note
-      int draw_beat_bars_every_rows =
-          BeatToNoteRow(((float)ts->GetDen()) / 4) / 4;
+          // In 4/4, every 16th beat bar is a measure
+          int measure_bar_frequency = range.num * 4;
+          int beat_bars_drawn = 0;
 
-      // In 4/4, every 16th beat bar is a measure
-      int measure_bar_frequency = ts->GetNum() * 4;
-      int beat_bars_drawn = 0;
+          for (int j = range.start_row; j < range.end_row;
+               j += draw_beat_bars_every_rows) {
+            bool measure_bar = beat_bars_drawn % measure_bar_frequency == 0;
+            BeatBarType type = quarter_beat;
+            if (measure_bar) {
+              type = measure;
+            } else if (beat_bars_drawn % 4 == 0) {
+              type = beat;
+            } else if (beat_bars_drawn % 2 == 0) {
+              type = half_beat;
+            }
+            float f_beat = NoteRowToBeat(j);
 
-      for (int j = ts->GetRow(); j < segment_end_row;
-           j += draw_beat_bars_every_rows) {
-        bool measure_bar = beat_bars_drawn % measure_bar_frequency == 0;
-        BeatBarType type = quarter_beat;
-        if (measure_bar) {
-          type = measure;
-        } else if (beat_bars_drawn % 4 == 0) {
-          type = beat;
-        } else if (beat_bars_drawn % 2 == 0) {
-          type = half_beat;
-        }
-        float f_beat = NoteRowToBeat(j);
+            if (IS_ON_SCREEN(f_beat)) {
+              DrawBeatBar(f_beat, type, measure_index);
+            }
 
-        if (IS_ON_SCREEN(f_beat)) {
-          DrawBeatBar(f_beat, type, measure_index);
-        }
-
-        beat_bars_drawn++;
-        if (measure_bar) {
-          measure_index++;
-        }
-      }
-    }
+            beat_bars_drawn++;
+            if (measure_bar) {
+              measure_index++;
+            }
+          }
+        });
   }
 
   if (GAMESTATE->IsEditing() && p_timing != nullptr) {

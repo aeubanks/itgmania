@@ -717,7 +717,6 @@ void SMLoader::ProcessDelays(
 void SMLoader::ProcessTimeSignatures(
     TimingData& out, const std::string line, const int rows_per_beat) {
   std::vector<std::string> vs1;
-  std::vector<TimeSignatureSegment> segments;
   split(line, ",", vs1);
 
   for (const std::string& s1 : vs1) {
@@ -758,20 +757,8 @@ void SMLoader::ProcessTimeSignatures(
           beat, denominator);
       continue;
     }
-    segments.push_back(
+    out.AddSegment(
         TimeSignatureSegment(BeatToNoteRow(beat), numerator, denominator));
-  }
-
-  // If there are any time signatures defined, but there isn't one
-  // for the very first beat of the song, then add one.
-  // Without it, calls to functions like TimingData::NoteRowToMeasureAndBeat
-  // can fail for charts that are otherwise valid.
-  if (segments.size() > 0 && segments[0].GetRow() > 0) {
-    out.AddSegment(TimeSignatureSegment(0, 4, 4));
-  }
-
-  for (TimeSignatureSegment segment : segments) {
-    out.AddSegment(segment);
   }
 }
 

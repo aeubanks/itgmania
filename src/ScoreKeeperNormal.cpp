@@ -455,11 +455,10 @@ void ScoreKeeperNormal::HandleTapNoteScoreInternal(
   // update judged row totals. Respect Combo segments here.
   TimingData& td =
       *GAMESTATE->cur_steps_[player_state_->player_number_]->GetTimingData();
-  ComboSegment* cs = td.GetComboSegmentAtRow(row);
   if (tns == TNS_CheckpointHit || tns >= min_score_to_continue_combo_) {
-    player_stage_stats_->tap_note_scores_[tns] += cs->GetCombo();
+    player_stage_stats_->tap_note_scores_[tns] += td.GetComboAtRow(row);
   } else if (tns == TNS_CheckpointMiss || tns < min_score_to_maintain_combo_) {
-    player_stage_stats_->tap_note_scores_[tns] += cs->GetMissCombo();
+    player_stage_stats_->tap_note_scores_[tns] += td.GetMissComboAtRow(row);
   } else {
     player_stage_stats_->tap_note_scores_[tns] += 1;
   }
@@ -485,12 +484,11 @@ void ScoreKeeperNormal::HandleComboInternal(
   TimingData& td =
       *GAMESTATE->cur_steps_[player_state_->player_number_]->GetTimingData();
   if (num_break_combo == 0) {
-    int multiplier = (row == -1 ? 1 : td.GetComboSegmentAtRow(row)->GetCombo());
+    int multiplier = (row == -1 ? 1 : td.GetComboAtRow(row));
     player_stage_stats_->cur_combo_ += num_hit_continue_combo * multiplier;
   } else {
     player_stage_stats_->cur_combo_ = 0;
-    int multiplier =
-        (row == -1 ? 1 : td.GetComboSegmentAtRow(row)->GetMissCombo());
+    int multiplier = (row == -1 ? 1 : td.GetMissComboAtRow(row));
     player_stage_stats_->cur_miss_combo_ +=
         (miss_combo_is_per_row_ ? 1 : num_break_combo) * multiplier;
   }
@@ -505,14 +503,13 @@ void ScoreKeeperNormal::HandleRowComboInternal(
       *GAMESTATE->cur_steps_[player_state_->player_number_]->GetTimingData();
   if (tns >= min_score_to_continue_combo_) {
     player_stage_stats_->cur_miss_combo_ = 0;
-    int multiplier = (row == -1 ? 1 : td.GetComboSegmentAtRow(row)->GetCombo());
+    int multiplier = (row == -1 ? 1 : td.GetComboAtRow(row));
     player_stage_stats_->cur_combo_ += num_taps_in_row * multiplier;
   } else if (tns < min_score_to_maintain_combo_) {
     player_stage_stats_->cur_combo_ = 0;
 
     if (tns <= max_score_to_increment_miss_combo_) {
-      int multiplier =
-          (row == -1 ? 1 : td.GetComboSegmentAtRow(row)->GetMissCombo());
+      int multiplier = (row == -1 ? 1 : td.GetMissComboAtRow(row));
       player_stage_stats_->cur_miss_combo_ +=
           (miss_combo_is_per_row_ ? 1 : num_taps_in_row) * multiplier;
     }

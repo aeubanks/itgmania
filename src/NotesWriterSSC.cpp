@@ -128,7 +128,6 @@ static void GetTimingTags(
 
   const std::vector<TimingSegment*>& t_sigs =
       timing.GetTimingSegments(SEGMENT_TIME_SIG);
-  ASSERT(!t_sigs.empty());
   w.Init("TIMESIGNATURES");
   for (i = 0; i < t_sigs.size(); i++) {
     const TimeSignatureSegment* ts = ToTimeSignature(t_sigs[i]);
@@ -138,7 +137,6 @@ static void GetTimingTags(
 
   const std::vector<TimingSegment*>& ticks =
       timing.GetTimingSegments(SEGMENT_TICKCOUNT);
-  ASSERT(!ticks.empty());
   w.Init("TICKCOUNTS");
   for (i = 0; i < ticks.size(); i++) {
     const TickcountSegment* ts = ToTickcount(ticks[i]);
@@ -148,7 +146,6 @@ static void GetTimingTags(
 
   const std::vector<TimingSegment*>& combos =
       timing.GetTimingSegments(SEGMENT_COMBO);
-  ASSERT(!combos.empty());
   w.Init("COMBOS");
   for (i = 0; i < combos.size(); i++) {
     const ComboSegment* cs = ToCombo(combos[i]);

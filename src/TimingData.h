@@ -1,9 +1,11 @@
 #ifndef TIMING_DATA_H
 #define TIMING_DATA_H
 
+#include <algorithm>
 #include <array>
 #include <cfloat>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "EnumHelper.h"
@@ -56,7 +58,7 @@ class TimingData {
 
   void Copy(const TimingData& other);
   void Clear();
-  bool IsSafeFullTiming();
+  bool IsSafeFullTiming() const;
 
   TimingData(const TimingData& cpy) { Copy(cpy); }
   TimingData& operator=(const TimingData& cpy) {
@@ -115,10 +117,6 @@ class TimingData {
 
   void EnsureLookups() const;
   void InvalidateLookups();
-  int GetSegmentIndexAtRow(TimingSegmentType tst, int row) const;
-  int GetSegmentIndexAtBeat(TimingSegmentType tst, float beat) const {
-    return GetSegmentIndexAtRow(tst, BeatToNoteRow(beat));
-  }
 
   float GetNextSegmentBeatAtRow(TimingSegmentType tst, int row) const;
   float GetNextSegmentBeatAtBeat(TimingSegmentType tst, float beat) const {
@@ -132,9 +130,25 @@ class TimingData {
 
   bool empty() const;
 
+  class SegmentClipboard {
+   public:
+    SegmentClipboard() = default;
+    ~SegmentClipboard() { Clear(); }
+    SegmentClipboard(const SegmentClipboard&) = delete;
+    SegmentClipboard& operator=(const SegmentClipboard&) = delete;
+
+    void Clear();
+    bool empty() const { return segments_.empty(); }
+
+   private:
+    friend class TimingData;
+    std::vector<TimingSegment*> segments_;
+  };
+
   void CopyRange(
-      int start_row, int end_row, TimingSegmentType copy_type, int dest_row,
-      TimingData& dest) const;
+      int start_row, int end_row, TimingSegmentType copy_type,
+      SegmentClipboard& dest) const;
+  void PasteRange(int dest_row, const SegmentClipboard& src);
   void ShiftRange(
       int start_row, int end_row, TimingSegmentType shift_type,
       int shift_amount);
@@ -151,73 +165,17 @@ class TimingData {
   void GetActualBPM(
       float& min_bpm_out, float& max_bpm_out, float highest = FLT_MAX) const;
 
-  /**
-   * @brief Retrieve the TimingSegment at the specified row.
-   * @param iNoteRow the row that has a TimingSegment.
-   * @param tst the TimingSegmentType requested.
-   * @return the segment in question.
-   */
-  const TimingSegment* GetSegmentAtRow(
-      int note_row, TimingSegmentType tst) const;
-  TimingSegment* GetSegmentAtRow(int note_row, TimingSegmentType tst);
+  void AddSegment(const TimingSegment& seg);
 
-  /**
-   * @brief Retrieve the TimingSegment at the given beat.
-   * @param fBeat the beat that has a TimingSegment.
-   * @param tst the TimingSegmentType requested.
-   * @return the segment in question.
-   */
-  const TimingSegment* GetSegmentAtBeat(
-      float beat, TimingSegmentType tst) const {
-    return GetSegmentAtRow(BeatToNoteRow(beat), tst);
+  bool HasSegmentAtRow(int note_row, TimingSegmentType tst) const {
+    const TimingSegment* seg = GetSegmentAtRow(note_row, tst);
+    return seg != nullptr && seg->GetRow() == note_row;
   }
-  TimingSegment* GetSegmentAtBeat(float beat, TimingSegmentType tst) {
-    return GetSegmentAtRow(BeatToNoteRow(beat), tst);
-  }
-
-#define DefineSegmentWithName(Seg, SegName, SegType)             \
-  const Seg* Get##Seg##AtRow(int iNoteRow) const {               \
-    const TimingSegment* t = GetSegmentAtRow(iNoteRow, SegType); \
-    return To##SegName(t);                                       \
-  }                                                              \
-  Seg* Get##Seg##AtRow(int iNoteRow) {                           \
-    return const_cast<Seg*>(                                     \
-        ((const TimingData*)this)->Get##Seg##AtRow(iNoteRow));   \
-  }                                                              \
-  const Seg* Get##Seg##AtBeat(float fBeat) const {               \
-    return Get##Seg##AtRow(BeatToNoteRow(fBeat));                \
-  }                                                              \
-  Seg* Get##Seg##AtBeat(float fBeat) {                           \
-    return const_cast<Seg*>(                                     \
-        ((const TimingData*)this)->Get##Seg##AtBeat(fBeat));     \
-  }                                                              \
-  void AddSegment(const Seg& seg) { AddSegment(&seg); }
-
-// "XXX: this comment (and quote mark) exists so nano won't
-// display the rest of this file as one giant string
-
-// (TimeSignature,TIME_SIG) -> (TimeSignatureSegment,SEGMENT_TIME_SIG)
-#define DefineSegment(Seg, SegType) \
-  DefineSegmentWithName(Seg##Segment, Seg, SEGMENT_##SegType)
-
-  DefineSegment(BPM, BPM);
-  DefineSegment(Stop, STOP);
-  DefineSegment(Delay, DELAY);
-  DefineSegment(Warp, WARP);
-  DefineSegment(Label, LABEL);
-  DefineSegment(Tickcount, TICKCOUNT);
-  DefineSegment(Combo, COMBO);
-  DefineSegment(Speed, SPEED);
-  DefineSegment(Scroll, SCROLL);
-  DefineSegment(Fake, FAKE);
-  DefineSegment(TimeSignature, TIME_SIG);
-
-#undef DefineSegmentWithName
-#undef DefineSegment
 
   /* convenience aliases (Set functions are deprecated) */
   float GetBPMAtRow(int note_row) const {
-    return GetBPMSegmentAtRow(note_row)->GetBPM();
+    const BPMSegment* seg = GetSegmentAtRow<BPMSegment>(note_row, SEGMENT_BPM);
+    return seg ? seg->GetBPM() : 60.0f;
   }
   float GetBPMAtBeat(float beat) const {
     return GetBPMAtRow(BeatToNoteRow(beat));
@@ -225,9 +183,12 @@ class TimingData {
   void SetBPMAtRow(int note_row, float bpm) {
     AddSegment(BPMSegment(note_row, bpm));
   }
+  void AdjustBPSAtBeat(float beat, float delta_bps);
 
   float GetStopAtRow(int note_row) const {
-    return GetStopSegmentAtRow(note_row)->GetPause();
+    const StopSegment* seg =
+        GetSegmentAtRow<StopSegment>(note_row, SEGMENT_STOP);
+    return seg ? seg->GetPause() : 0.0f;
   }
   float GetStopAtBeat(float beat) const {
     return GetStopAtRow(BeatToNoteRow(beat));
@@ -240,7 +201,9 @@ class TimingData {
   }
 
   float GetDelayAtRow(int note_row) const {
-    return GetDelaySegmentAtRow(note_row)->GetPause();
+    const DelaySegment* seg =
+        GetSegmentAtRow<DelaySegment>(note_row, SEGMENT_DELAY);
+    return seg ? seg->GetPause() : 0.0f;
   }
   float GetDelayAtBeat(float beat) const {
     return GetDelayAtRow(BeatToNoteRow(beat));
@@ -250,7 +213,9 @@ class TimingData {
   }
 
   float GetWarpAtRow(int note_row) const {
-    return GetWarpSegmentAtRow(note_row)->GetLength();
+    const WarpSegment* seg =
+        GetSegmentAtRow<WarpSegment>(note_row, SEGMENT_WARP);
+    return seg ? seg->GetLength() : 0.0f;
   }
   float GetWarpAtBeat(float beat) const {
     return GetWarpAtRow(BeatToNoteRow(beat));
@@ -259,22 +224,43 @@ class TimingData {
     AddSegment(WarpSegment(BeatToNoteRow(beat), length));
   }
 
+  int GetTimeSignatureNumAtRow(int note_row) const {
+    const TimeSignatureSegment* seg =
+        GetSegmentAtRow<TimeSignatureSegment>(note_row, SEGMENT_TIME_SIG);
+    return seg ? seg->GetNum() : 4;
+  }
+  int GetTimeSignatureNumAtBeat(float beat) const {
+    return GetTimeSignatureNumAtRow(BeatToNoteRow(beat));
+  }
+
   int GetTickcountAtRow(int note_row) const {
-    return GetTickcountSegmentAtRow(note_row)->GetTicks();
+    const TickcountSegment* seg =
+        GetSegmentAtRow<TickcountSegment>(note_row, SEGMENT_TICKCOUNT);
+    return seg ? seg->GetTicks() : int{TickcountSegment::kDefaultTickCount};
   }
   int GetTickcountAtBeat(float beat) const {
     return GetTickcountAtRow(BeatToNoteRow(beat));
   }
 
   int GetComboAtRow(int note_row) const {
-    return GetComboSegmentAtRow(note_row)->GetCombo();
+    const ComboSegment* seg =
+        GetSegmentAtRow<ComboSegment>(note_row, SEGMENT_COMBO);
+    return seg ? seg->GetCombo() : 1;
   }
   int GetMissComboAtRow(int note_row) const {
-    return GetComboSegmentAtRow(note_row)->GetMissCombo();
+    const ComboSegment* seg =
+        GetSegmentAtRow<ComboSegment>(note_row, SEGMENT_COMBO);
+    return seg ? seg->GetMissCombo() : 1;
   }
 
   const std::string& GetLabelAtRow(int note_row) const {
-    return GetLabelSegmentAtRow(note_row)->GetLabel();
+    const LabelSegment* seg =
+        GetSegmentAtRow<LabelSegment>(note_row, SEGMENT_LABEL);
+    if (seg) {
+      return seg->GetLabel();
+    }
+    static const std::string kDefaultLabel(LabelSegment::kDefaultLabel);
+    return kDefaultLabel;
   }
   const std::string& GetLabelAtBeat(float beat) const {
     return GetLabelAtRow(BeatToNoteRow(beat));
@@ -282,16 +268,22 @@ class TimingData {
   bool DoesLabelExist(const std::string& label) const;
 
   float GetSpeedPercentAtRow(int note_row) const {
-    return GetSpeedSegmentAtRow(note_row)->GetRatio();
+    const SpeedSegment* seg =
+        GetSegmentAtRow<SpeedSegment>(note_row, SEGMENT_SPEED);
+    return seg ? seg->GetRatio() : 1.0f;
   }
 
   float GetSpeedWaitAtRow(int note_row) const {
-    return GetSpeedSegmentAtRow(note_row)->GetDelay();
+    const SpeedSegment* seg =
+        GetSegmentAtRow<SpeedSegment>(note_row, SEGMENT_SPEED);
+    return seg ? seg->GetDelay() : 0.0f;
   }
 
   // XXX: is there any point to having specific unit types?
   SpeedSegment::BaseUnit GetSpeedModeAtRow(int note_row) const {
-    return GetSpeedSegmentAtRow(note_row)->GetUnit();
+    const SpeedSegment* seg =
+        GetSegmentAtRow<SpeedSegment>(note_row, SEGMENT_SPEED);
+    return seg ? seg->GetUnit() : SpeedSegment::UNIT_BEATS;
   }
 
   void SetSpeedAtRow(
@@ -300,18 +292,27 @@ class TimingData {
   }
 
   void SetSpeedPercentAtRow(int note_row, float percent) {
-    const SpeedSegment* seg = GetSpeedSegmentAtRow(note_row);
-    SetSpeedAtRow(note_row, percent, seg->GetDelay(), seg->GetUnit());
+    const SpeedSegment* seg =
+        GetSegmentAtRow<SpeedSegment>(note_row, SEGMENT_SPEED);
+    SetSpeedAtRow(
+        note_row, percent, seg ? seg->GetDelay() : 0.0f,
+        seg ? seg->GetUnit() : SpeedSegment::UNIT_BEATS);
   }
 
   void SetSpeedWaitAtRow(int note_row, float wait) {
-    const SpeedSegment* seg = GetSpeedSegmentAtRow(note_row);
-    SetSpeedAtRow(note_row, seg->GetRatio(), wait, seg->GetUnit());
+    const SpeedSegment* seg =
+        GetSegmentAtRow<SpeedSegment>(note_row, SEGMENT_SPEED);
+    SetSpeedAtRow(
+        note_row, seg ? seg->GetRatio() : 1.0f, wait,
+        seg ? seg->GetUnit() : SpeedSegment::UNIT_BEATS);
   }
 
   void SetSpeedModeAtRow(int note_row, SpeedSegment::BaseUnit unit) {
-    const SpeedSegment* seg = GetSpeedSegmentAtRow(note_row);
-    SetSpeedAtRow(note_row, seg->GetRatio(), seg->GetDelay(), unit);
+    const SpeedSegment* seg =
+        GetSegmentAtRow<SpeedSegment>(note_row, SEGMENT_SPEED);
+    SetSpeedAtRow(
+        note_row, seg ? seg->GetRatio() : 1.0f, seg ? seg->GetDelay() : 0.0f,
+        unit);
   }
 
   void SetSpeedPercentAtBeat(float beat, float percent) {
@@ -327,7 +328,9 @@ class TimingData {
   float GetDisplayedSpeedPercent(float beat, float music_seconds) const;
 
   float GetScrollAtRow(int note_row) const {
-    return GetScrollSegmentAtRow(note_row)->GetRatio();
+    const ScrollSegment* seg =
+        GetSegmentAtRow<ScrollSegment>(note_row, SEGMENT_SCROLL);
+    return seg ? seg->GetRatio() : 1.0f;
   }
 
   void SetScrollAtRow(int note_row, float percent) {
@@ -338,7 +341,8 @@ class TimingData {
   }
 
   float GetFakeAtRow(int row) const {
-    return GetFakeSegmentAtRow(row)->GetLength();
+    const FakeSegment* seg = GetSegmentAtRow<FakeSegment>(row, SEGMENT_FAKE);
+    return seg ? seg->GetLength() : 0.0f;
   }
   float GetFakeAtBeat(float beat) const {
     return GetFakeAtRow(BeatToNoteRow(beat));
@@ -452,17 +456,91 @@ class TimingData {
 
   const std::vector<TimingSegment*>& GetTimingSegments(
       TimingSegmentType tst) const {
-    return const_cast<TimingData*>(this)->GetTimingSegments(tst);
-  }
-  std::vector<TimingSegment*>& GetTimingSegments(TimingSegmentType tst) {
     return timing_segments_[tst];
+  }
+  void SetTimingSegments(
+      TimingSegmentType tst, std::vector<TimingSegment*>&& segs);
+
+  struct TimeSignatureRange {
+    int start_row;
+    int end_row;
+    int num;
+    int den;
+    int GetNoteRowsPerMeasure() const { return ROWS_PER_BEAT * 4 * num / den; }
+  };
+
+  /**
+   * @brief Iterate over effective time signature ranges up to end_row
+   * (emitting a single 4/4 range [0, end_row) when SEGMENT_TIME_SIG is empty).
+   * If fn returns bool, returning false stops iteration early.
+   */
+  template <typename Fn>
+  void ForEachTimeSignatureRange(int end_row, Fn&& fn) const {
+    auto invoke = [&](const TimeSignatureRange& range) -> bool {
+      if constexpr (std::is_same_v<decltype(fn(range)), bool>) {
+        return fn(range);
+      } else {
+        fn(range);
+        return true;
+      }
+    };
+    const std::vector<TimingSegment*>& t_sigs =
+        GetTimingSegments(SEGMENT_TIME_SIG);
+    if (t_sigs.empty()) {
+      if (end_row > 0) {
+        invoke(TimeSignatureRange{0, end_row, 4, 4});
+      }
+      return;
+    }
+    for (size_t i = 0; i < t_sigs.size(); ++i) {
+      const TimeSignatureSegment* ts = ToTimeSignature(t_sigs[i]);
+      if (ts->GetRow() >= end_row) {
+        break;
+      }
+      int seg_end = (i + 1 == t_sigs.size())
+                        ? end_row
+                        : std::min(end_row, t_sigs[i + 1]->GetRow());
+      if (!invoke(
+              TimeSignatureRange{
+                  ts->GetRow(), seg_end, ts->GetNum(), ts->GetDen()})) {
+        return;
+      }
+    }
+  }
+
+  struct TickcountRange {
+    int start_row;
+    int end_row;
+    int ticks;
+  };
+
+  template <typename Fn>
+  void ForEachTickcountRange(int end_row, Fn&& fn) const {
+    const std::vector<TimingSegment*>& segments =
+        GetTimingSegments(SEGMENT_TICKCOUNT);
+    if (segments.empty()) {
+      if (end_row > 0) {
+        fn(TickcountRange{0, end_row, TickcountSegment::kDefaultTickCount});
+      }
+      return;
+    }
+    for (size_t i = 0; i < segments.size(); ++i) {
+      const TickcountSegment* ts = ToTickcount(segments[i]);
+      if (ts->GetRow() >= end_row) {
+        break;
+      }
+      int seg_end = (i + 1 == segments.size())
+                        ? end_row
+                        : std::min(end_row, segments[i + 1]->GetRow());
+      fn(TickcountRange{ts->GetRow(), seg_end, ts->GetTicks()});
+    }
   }
 
   /**
-   * @brief Tidy up the timing data, e.g. provide default BPMs, labels,
-   * tickcounts.
-   * @param allowEmpty true if completely empty TimingData should be left
-   *                   alone, false if it should be changed
+   * @brief Tidy up the timing data, ensuring a row-0 BPM segment exists when
+   * non-empty (or when allow_empty is false).
+   * @param allow_empty true if completely empty TimingData should be left
+   *                    alone, false if it should be changed
    */
   void TidyUpData(bool allow_empty);
 
@@ -486,9 +564,22 @@ class TimingData {
   std::vector<std::string> ToVectorString(
       TimingSegmentType tst, int dec = 6) const;
 
- protected:
-  // don't call this directly; use the derived-type overloads.
-  void AddSegment(const TimingSegment* seg);
+ private:
+  int GetSegmentIndexAtRow(TimingSegmentType tst, int row) const;
+  int GetSegmentIndexAtBeat(TimingSegmentType tst, float beat) const {
+    return GetSegmentIndexAtRow(tst, BeatToNoteRow(beat));
+  }
+
+  const TimingSegment* GetSegmentAtRow(
+      int note_row, TimingSegmentType tst) const;
+  TimingSegment* GetSegmentAtRow(int note_row, TimingSegmentType tst);
+
+  template <typename Seg>
+  const Seg* GetSegmentAtRow(int note_row, TimingSegmentType tst) const {
+    const TimingSegment* t = GetSegmentAtRow(note_row, tst);
+    ASSERT(t == nullptr || t->GetType() == tst);
+    return static_cast<const Seg*>(t);
+  }
 
   // All of the following vectors must be sorted before gameplay.
   std::array<std::vector<TimingSegment*>, NUM_TimingSegmentType>

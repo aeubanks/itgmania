@@ -1780,6 +1780,7 @@ REGISTER_SCREEN_CLASS(ScreenEdit);
 // ScreenEdit instances, which lets Cut/Copy/Paste work between charts.
 NoteData ScreenEdit::clipboard_;
 TimingData ScreenEdit::clipboard_full_timing_;
+TimingData::SegmentClipboard ScreenEdit::clipboard_region_timing_;
 bool ScreenEdit::clipboard_has_timing_ = false;
 
 // Time in seconds to reset the scroll acceleration counter
@@ -3053,8 +3054,7 @@ bool ScreenEdit::InputEdit(const InputEventPlus& input, EditButton edit_b) {
   }
   const TimingData& s_timing = GetAppropriateTiming();
   float player_beat = GetAppropriatePosition().song_beat_;
-  int beats_per_measure =
-      s_timing.GetTimeSignatureSegmentAtBeat(player_beat)->GetNum();
+  int beats_per_measure = s_timing.GetTimeSignatureNumAtBeat(player_beat);
 
   switch (edit_b) {
     case EDIT_BUTTON_COLUMN_0:
@@ -3494,23 +3494,12 @@ bool ScreenEdit::InputEdit(const InputEventPlus& input, EditButton edit_b) {
 
       // is there a StopSegment on the current row?
       TimingData& timing = GetAppropriateTimingForUpdate();
-      StopSegment* seg = timing.GetStopSegmentAtRow(GetRow());
-      int i = timing.GetSegmentIndexAtRow(SEGMENT_STOP, GetRow());
-      if (i == -1 || seg->GetRow() != GetRow())  // invalid
-      {
-        if (delta > 0) {
-          timing.AddSegment(StopSegment(GetRow(), delta));
-        } else {
-          return false;
-        }
-      } else {
-        std::vector<TimingSegment*>& stops =
-            timing.GetTimingSegments(SEGMENT_STOP);
-        seg->SetPause(seg->GetPause() + delta);
-        if (seg->GetPause() <= 0) {
-          stops.erase(stops.begin() + i, stops.begin() + i + 1);
-        }
+      const int row = GetRow();
+      const float current = timing.GetStopAtRow(row);
+      if (current <= 0.0f && delta <= 0.0f) {
+        return false;
       }
+      timing.SetStopAtRow(row, current + delta);
 
       (delta > 0 ? sound_value_increase_ : sound_value_decrease_).Play(true);
       SetDirty(true);
@@ -3539,25 +3528,14 @@ bool ScreenEdit::InputEdit(const InputEventPlus& input, EditButton edit_b) {
         }
       }
 
-      // is there a StopSegment on the current row?
+      // is there a DelaySegment on the current row?
       TimingData& timing = GetAppropriateTimingForUpdate();
-      DelaySegment* seg = timing.GetDelaySegmentAtRow(GetRow());
-      int i = timing.GetSegmentIndexAtRow(SEGMENT_DELAY, GetRow());
-      if (i == -1 || seg->GetRow() != GetRow())  // invalid
-      {
-        if (delta > 0) {
-          timing.AddSegment(DelaySegment(GetRow(), delta));
-        } else {
-          return false;
-        }
-      } else {
-        std::vector<TimingSegment*>& stops =
-            timing.GetTimingSegments(SEGMENT_DELAY);
-        seg->SetPause(seg->GetPause() + delta);
-        if (seg->GetPause() <= 0) {
-          stops.erase(stops.begin() + i, stops.begin() + i + 1);
-        }
+      const int row = GetRow();
+      const float current = timing.GetDelayAtRow(row);
+      if (current <= 0.0f && delta <= 0.0f) {
+        return false;
       }
+      timing.SetDelayAtRow(row, current + delta);
 
       (delta > 0 ? sound_value_increase_ : sound_value_decrease_).Play(true);
       SetDirty(true);
@@ -5576,7 +5554,7 @@ inline int ScreenEdit::GetRow() { return BeatToNoteRow(GetBeat()); }
 void ScreenEdit::DisplayTimingMenu() {
   int row = GetRow();
   const TimingData& time = GetAppropriateTiming();
-  bool has_speed_on_this_row = time.GetSpeedSegmentAtRow(row)->GetRow() == row;
+  bool has_speed_on_this_row = time.HasSegmentAtRow(row, SEGMENT_SPEED);
   // bool bIsSelecting = ( (m_NoteFieldEdit.m_iEndMarker != -1) &&
   // (m_NoteFieldEdit.m_iBeginMarker != -1) );
 
@@ -6919,11 +6897,14 @@ void ScreenEdit::HandleTimingDataInformationChoice(
           2);
       break;
     case combo: {
-      const ComboSegment* cs =
-          GetAppropriateTiming().GetComboSegmentAtBeat(GetBeat());
+      const TimingData& timing = GetAppropriateTiming();
+      const int row = GetRow();
       ScreenTextEntry::TextEntry(
           SM_BackFromComboChange, ENTER_COMBO_VALUE,
-          ssprintf("%d/%d", cs->GetCombo(), cs->GetMissCombo()), 7);
+          ssprintf(
+              "%d/%d", timing.GetComboAtRow(row),
+              timing.GetMissComboAtRow(row)),
+          7);
       break;
     }
     case label:
@@ -6941,28 +6922,18 @@ void ScreenEdit::HandleTimingDataInformationChoice(
     case speed_percent:
       ScreenTextEntry::TextEntry(
           SM_BackFromSpeedPercentChange, ENTER_SPEED_PERCENT_VALUE,
-          std::to_string(
-              GetAppropriateTiming()
-                  .GetSpeedSegmentAtBeat(GetBeat())
-                  ->GetRatio()),
+          std::to_string(GetAppropriateTiming().GetSpeedPercentAtRow(GetRow())),
           10);
       break;
     case scroll:
       ScreenTextEntry::TextEntry(
           SM_BackFromScrollChange, ENTER_SCROLL_VALUE,
-          std::to_string(
-              GetAppropriateTiming()
-                  .GetScrollSegmentAtBeat(GetBeat())
-                  ->GetRatio()),
-          10);
+          std::to_string(GetAppropriateTiming().GetScrollAtRow(GetRow())), 10);
       break;
     case speed_wait:
       ScreenTextEntry::TextEntry(
           SM_BackFromSpeedWaitChange, ENTER_SPEED_WAIT_VALUE,
-          std::to_string(
-              GetAppropriateTiming()
-                  .GetSpeedSegmentAtBeat(GetBeat())
-                  ->GetDelay()),
+          std::to_string(GetAppropriateTiming().GetSpeedWaitAtRow(GetRow())),
           10);
       break;
     case speed_mode: {
@@ -6996,9 +6967,8 @@ void ScreenEdit::HandleTimingDataInformationChoice(
       DisplayTimingChangeMenu();
       break;
     case paste_timing_from_clip:
-      clipboard_full_timing_.CopyRange(
-          0, MAX_NOTE_ROW, TimingSegmentType_Invalid, GetRow(),
-          GetAppropriateTimingForUpdate());
+      GetAppropriateTimingForUpdate().PasteRange(
+          GetRow(), clipboard_region_timing_);
       break;
     case copy_full_timing: {
       clipboard_full_timing_ = GetAppropriateTiming();
@@ -7073,9 +7043,8 @@ void ScreenEdit::HandleTimingDataChangeChoice(
   }
   switch (timing_change_menu_purpose_) {
     case menu_is_for_copying:
-      clipboard_full_timing_.Clear();
       GetAppropriateTiming().CopyRange(
-          begin, end, change_type, 0, clipboard_full_timing_);
+          begin, end, change_type, clipboard_region_timing_);
       break;
     case menu_is_for_shifting:
       GetAppropriateTimingForUpdate().ShiftRange(
@@ -7396,9 +7365,8 @@ void ScreenEdit::CutSelectionToClipboard(bool include_timing) {
   const int end = note_field_edit_.end_marker_;
 
   if (include_timing) {
-    clipboard_full_timing_.Clear();
     GetAppropriateTiming().CopyRange(
-        begin, end, TimingSegmentType_Invalid, 0, clipboard_full_timing_);
+        begin, end, TimingSegmentType_Invalid, clipboard_region_timing_);
   }
   clipboard_has_timing_ = include_timing;
 
@@ -7422,10 +7390,9 @@ void ScreenEdit::CopySelectionToClipboard(bool include_timing) {
   }
 
   if (include_timing) {
-    clipboard_full_timing_.Clear();
     GetAppropriateTiming().CopyRange(
         note_field_edit_.begin_marker_, note_field_edit_.end_marker_,
-        TimingSegmentType_Invalid, 0, clipboard_full_timing_);
+        TimingSegmentType_Invalid, clipboard_region_timing_);
   }
   clipboard_has_timing_ = include_timing;
 
@@ -7445,9 +7412,8 @@ void ScreenEdit::PasteClipboardAtCurrentBeat(bool include_timing) {
 
   const bool pasted_timing = include_timing && clipboard_has_timing_;
   if (pasted_timing) {
-    clipboard_full_timing_.CopyRange(
-        0, MAX_NOTE_ROW, TimingSegmentType_Invalid, GetRow(),
-        GetAppropriateTimingForUpdate());
+    GetAppropriateTimingForUpdate().PasteRange(
+        GetRow(), clipboard_region_timing_);
     SetDirty(true);
   }
 
@@ -7471,20 +7437,6 @@ static LocalizedString CHANGE_REVERTED(
 void ScreenEdit::CheckNumberOfNotesAndUndo() {
   if (EDIT_MODE.GetValue() != EditMode_Home) {
     return;
-  }
-
-  const float beat =
-      GAMESTATE->player_state_[main_player_]->position_.song_beat_;
-  const TimeSignatureSegment* cur_time =
-      GAMESTATE->cur_song_->song_timing_.GetTimeSignatureSegmentAtBeat(beat);
-  int rows_per_measure = cur_time->GetDen() * cur_time->GetNum();
-
-  for (int row = 0; row <= note_data_edit_.GetLastRow();
-       row += rows_per_measure) {
-    int num_notes_this_measure = 0;
-    FOREACH_NONEMPTY_ROW_ALL_TRACKS_RANGE(
-        note_data_edit_, r, row, row + rows_per_measure)
-    num_notes_this_measure += note_data_edit_.GetNumTapNonEmptyTracks(r);
   }
 
   if (GAMESTATE->cur_steps_[0]->IsAnEdit()) {
@@ -7525,8 +7477,7 @@ float ScreenEdit::GetMaximumBeatForNewNote() const {
        * beats. */
       TimingData& timing = s.song_timing_;
       float player_beat = GetAppropriatePosition().song_beat_;
-      int beats_per_measure =
-          timing.GetTimeSignatureSegmentAtBeat(player_beat)->GetNum();
+      int beats_per_measure = timing.GetTimeSignatureNumAtBeat(player_beat);
       end_beat += beats_per_measure;
       end_beat = ftruncf(end_beat, (float)beats_per_measure);
 

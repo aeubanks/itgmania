@@ -517,6 +517,9 @@ static float GetDisplayedBeat(const PlayerState* player_state, float beat) {
   // do a binary search here
   const std::vector<CacheDisplayedBeat>& data =
       player_state->cache_displayed_beat_;
+  if (data.empty()) {
+    return beat;
+  }
   int max = data.size() - 1;
   int l = 0, r = max;
   while (l <= r) {

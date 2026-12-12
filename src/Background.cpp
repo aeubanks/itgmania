@@ -488,32 +488,30 @@ void BackgroundImpl::LoadFromRandom(
   const TimingData& timing = song_->song_timing_;
 
   // change BG every time signature change or 4 measures
-  const std::vector<TimingSegment*>& t_sigs =
-      timing.GetTimingSegments(SEGMENT_TIME_SIG);
-
-  for (unsigned i = 0; i < t_sigs.size(); i++) {
-    TimeSignatureSegment* ts = static_cast<TimeSignatureSegment*>(t_sigs[i]);
-    int segment_end_row =
-        (i + 1 == t_sigs.size()) ? end_row : t_sigs[i + 1]->GetRow();
-
-    int time_signature_start = std::max(ts->GetRow(), start_row);
-    for (int j = time_signature_start; j < std::min(end_row, segment_end_row);
-         j += int(RAND_BG_CHANGE_MEASURES * ts->GetNoteRowsPerMeasure())) {
-      // Don't fade. It causes frame rate dip, especially on slower machines.
-      BackgroundDef bd = layer_[0].CreateRandomBGA(
-          song_, change.def_.effect_, random_bg_animations_, this);
-      if (!bd.IsEmpty()) {
-        BackgroundChange c = change;
-        c.def_ = bd;
-        if (j == time_signature_start && i == 0) {
-          c.start_beat_ = RAND_BG_START_BEAT;
-        } else {
-          c.start_beat_ = NoteRowToBeat(j);
+  bool first_range = true;
+  timing.ForEachTimeSignatureRange(
+      end_row, [&](const TimingData::TimeSignatureRange& range) {
+        int time_signature_start = std::max(range.start_row, start_row);
+        for (int j = time_signature_start; j < range.end_row;
+             j +=
+             int(RAND_BG_CHANGE_MEASURES * range.GetNoteRowsPerMeasure())) {
+          // Don't fade. It causes frame rate dip, especially on slower
+          // machines.
+          BackgroundDef bd = layer_[0].CreateRandomBGA(
+              song_, change.def_.effect_, random_bg_animations_, this);
+          if (!bd.IsEmpty()) {
+            BackgroundChange c = change;
+            c.def_ = bd;
+            if (j == time_signature_start && first_range) {
+              c.start_beat_ = RAND_BG_START_BEAT;
+            } else {
+              c.start_beat_ = NoteRowToBeat(j);
+            }
+            layer_[0].bg_changes_.push_back(c);
+          }
         }
-        layer_[0].bg_changes_.push_back(c);
-      }
-    }
-  }
+        first_range = false;
+      });
 
   if (RAND_BG_CHANGES_WHEN_BPM_CHANGES) {
     // change BG every BPM change that is at the beginning of a measure
@@ -521,15 +519,16 @@ void BackgroundImpl::LoadFromRandom(
         timing.GetTimingSegments(SEGMENT_BPM);
     for (unsigned i = 0; i < bpms.size(); i++) {
       bool at_beginning_of_measure = false;
-      for (unsigned j = 0; j < t_sigs.size(); j++) {
-        TimeSignatureSegment* ts =
-            static_cast<TimeSignatureSegment*>(t_sigs[j]);
-        if ((bpms[i]->GetRow() - ts->GetRow()) % ts->GetNoteRowsPerMeasure() ==
-            0) {
-          at_beginning_of_measure = true;
-          break;
-        }
-      }
+      timing.ForEachTimeSignatureRange(
+          INT_MAX, [&](const TimingData::TimeSignatureRange& range) {
+            if ((bpms[i]->GetRow() - range.start_row) %
+                    range.GetNoteRowsPerMeasure() ==
+                0) {
+              at_beginning_of_measure = true;
+              return false;
+            }
+            return true;
+          });
 
       if (!at_beginning_of_measure) {
         continue;  // skip

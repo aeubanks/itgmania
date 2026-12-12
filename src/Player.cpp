@@ -640,14 +640,14 @@ static void GenerateCacheDataStructure(
     PlayerState* player_state, const NoteData& notes) {
   player_state->cache_displayed_beat_.clear();
 
-  const std::vector<TimingSegment*> scrolls =
+  const std::vector<TimingSegment*>& scrolls =
       player_state->GetDisplayedTiming().GetTimingSegments(SEGMENT_SCROLL);
 
   float displayed_beat = 0.0f;
   float last_real_beat = 0.0f;
   float last_ratio = 1.0f;
   for (unsigned i = 0; i < scrolls.size(); i++) {
-    ScrollSegment* seg = ToScroll(scrolls[i]);
+    const ScrollSegment* seg = ToScroll(scrolls[i]);
     displayed_beat += (seg->GetBeat() - last_real_beat) * last_ratio;
     last_real_beat = seg->GetBeat();
     last_ratio = seg->GetRatio();

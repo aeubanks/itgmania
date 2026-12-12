@@ -124,8 +124,6 @@ struct FakeSegment : public TimingSegment {
 
   bool IsNotable() const { return length_rows_ > 0; }
 
-  FakeSegment() : TimingSegment(), length_rows_(-1) {}
-
   FakeSegment(int start_row, float beats)
       : TimingSegment(start_row), length_rows_(BeatToNoteRow(beats)) {}
 
@@ -341,6 +339,9 @@ struct ComboSegment : public TimingSegment {
  * versus relying on measures and beats alone.
  */
 struct LabelSegment : public TimingSegment {
+  /** @brief The default label at the start of a song. */
+  static constexpr const char* kDefaultLabel = "Song Start";
+
   TimingSegmentType GetType() const { return SEGMENT_LABEL; }
   SegmentEffectType GetEffectType() const {
     return SegmentEffectType_Indefinite;

@@ -223,9 +223,9 @@ void WriteTiming(Writer& w, const TimingData& timing) {
 void ReadTiming(Reader& r, TimingData& timing) {
   timing.beat0_offset_in_seconds_ = r.F32();
   FOREACH_TimingSegmentType(tst) {
-    std::vector<TimingSegment*>& segs = timing.GetTimingSegments(tst);
     // A label segment is at least its row plus a string length.
     const uint32_t count = r.Count();
+    std::vector<TimingSegment*> segs;
     segs.reserve(count);
     for (uint32_t i = 0; i < count && r.Ok(); ++i) {
       const int row = r.I32();
@@ -284,6 +284,7 @@ void ReadTiming(Reader& r, TimingData& timing) {
           break;
       }
     }
+    timing.SetTimingSegments(tst, std::move(segs));
   }
 }
 

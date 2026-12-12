@@ -233,9 +233,7 @@ bool ScreenSyncOverlay::Input(const InputEventPlus& input) {
       }
       if (GAMESTATE->cur_song_ != nullptr) {
         TimingData& s_timing = GAMESTATE->cur_song_->song_timing_;
-        BPMSegment* seg =
-            s_timing.GetBPMSegmentAtBeat(GAMESTATE->position_.song_beat_);
-        seg->SetBPS(seg->GetBPS() + delta);
+        s_timing.AdjustBPSAtBeat(GAMESTATE->position_.song_beat_, delta);
         const std::vector<Steps*>& steps = GAMESTATE->cur_song_->GetAllSteps();
         for (Steps* s : steps) {
           TimingData& p_timing = s->timing_;
@@ -246,9 +244,8 @@ bool ScreenSyncOverlay::Input(const InputEventPlus& input) {
           }
           float second =
               s_timing.GetElapsedTimeFromBeat(GAMESTATE->position_.song_beat_);
-          seg = p_timing.GetBPMSegmentAtBeat(
-              p_timing.GetBeatFromElapsedTime(second));
-          seg->SetBPS(seg->GetBPS() + delta);
+          p_timing.AdjustBPSAtBeat(
+              p_timing.GetBeatFromElapsedTime(second), delta);
         }
       }
     } break;

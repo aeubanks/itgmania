@@ -359,6 +359,7 @@ class ScreenEdit : public ScreenWithMenuElements {
    * Static so this persists across ScreenEdit instances (see m_Clipboard).
    */
   static TimingData clipboard_full_timing_;
+  static TimingData::SegmentClipboard clipboard_region_timing_;
 
   /** @brief The current TapNote that would be inserted. */
   TapNote selected_tap_;
