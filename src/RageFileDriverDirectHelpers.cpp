@@ -19,6 +19,7 @@
 // clang-format on
 #else
 #include <dirent.h>
+#include <sys/stat.h>
 #endif
 
 std::string DoPathReplace(const std::string& path) {
@@ -218,8 +219,6 @@ void DirectFilenameDB::CacheFile(const std::string& path) {
     return;
   } else {
     f.dir_ = S_ISDIR(st.st_mode);
-    f.size_ = static_cast<int>(st.st_size);
-    f.hash_ = st.st_mtime;
   }
 
   file_set->files_.insert(f);
@@ -266,45 +265,46 @@ void DirectFilenameDB::PopulateFileSet(
   } while (FindNextFile(find_handle, &fd));
   FindClose(find_handle);
 #else
-  /* Ugly: POSIX threads are not guaranteed to have per-thread cwds, and only
-   * a few systems have openat() or equivalent; one or the other is needed
-   * to do efficient, thread-safe directory traversal.  Instead, we have to
-   * use absolute paths, which forces the system to re-parse the directory
-   * for each file.  This isn't a major issue, since most large directory
-   * scans are I/O-bound. */
-
+  // POSIX DirectFilenameDB omits size_/hash_; RageFileDriverDirect stats on
+  // demand.
   DIR* dir = opendir((root_ + path).c_str());
   if (dir == nullptr) {
     return;
   }
 
+  int dir_fd = dirfd(dir);
   while (struct dirent* ent = readdir(dir)) {
-    if (!strcmp(ent->d_name, ".")) {
-      continue;
-    }
-    if (!strcmp(ent->d_name, "..")) {
+    if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) {
       continue;
     }
 
     File f(ent->d_name);
+    bool need_stat = true;
+#if defined(DT_UNKNOWN)
+    if (ent->d_type == DT_DIR) {
+      f.dir_ = true;
+      need_stat = false;
+    } else if (ent->d_type != DT_UNKNOWN && ent->d_type != DT_LNK) {
+      f.dir_ = false;
+      need_stat = false;
+    }
+#endif
+    if (need_stat) {
+      struct stat st;
+      if (fstatat(dir_fd, ent->d_name, &st, 0) == -1) {
+        int error = errno;
+        /* If it's a broken symlink, ignore it.  Otherwise, warn. */
+        if (fstatat(dir_fd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+          continue;
+        }
 
-    struct stat st;
-    if (DoStat((root_ + path + "/" + ent->d_name).c_str(), &st) == -1) {
-      int error = errno;
-      /* If it's a broken symlink, ignore it.  Otherwise, warn. */
-      if (lstat((root_ + path + "/" + ent->d_name).c_str(), &st) == 0) {
+        /* Huh? */
+        WARN(ssprintf(
+            "Got file '%s' in '%s' from list, but can't stat? (%s)",
+            ent->d_name, path.c_str(), strerror(error)));
         continue;
       }
-
-      /* Huh? */
-      WARN(ssprintf(
-          "Got file '%s' in '%s' from list, but can't stat? (%s)", ent->d_name,
-          path.c_str(), strerror(error)));
-      continue;
-    } else {
-      f.dir_ = (st.st_mode & S_IFDIR);
-      f.size_ = (int)st.st_size;
-      f.hash_ = st.st_mtime;
+      f.dir_ = S_ISDIR(st.st_mode);
     }
 
     fs.files_.insert(f);

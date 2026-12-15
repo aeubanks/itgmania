@@ -144,6 +144,69 @@ RageFileBasic* RageFileDriverDirect::Open(
   return MakeFileObjDirect(root_ + path, mode, error);
 }
 
+#if !defined(_WIN32)
+static bool StatFile(
+    const std::string& root, FilenameDB* fdb, const std::string& raw_path,
+    struct stat& st) {
+  if (root == "(empty)") {
+    return false;
+  }
+
+  std::string path = raw_path;
+  while (path.size() > 1 && path.back() == '/') {
+    path.pop_back();
+  }
+  if (path.empty() || path == "/") {
+    return false;
+  }
+  if (path[0] != '/') {
+    path.insert(path.begin(), '/');
+  }
+
+  size_t pos = 0;
+  while (pos < path.size()) {
+    const size_t next = path.find('/', pos);
+    const size_t len =
+        (next == std::string::npos) ? (path.size() - pos) : (next - pos);
+    if ((len == 1 && path[pos] == '.') ||
+        (len == 2 && path[pos] == '.' && path[pos + 1] == '.')) {
+      return false;
+    }
+    if (next == std::string::npos) {
+      break;
+    }
+    pos = next + 1;
+  }
+
+  if (DoStat((root + path).c_str(), &st) == 0) {
+    return true;
+  }
+  if (errno != ENOENT && errno != ENOTDIR) {
+    return false;
+  }
+
+  std::string resolved = path;
+  if (!fdb->ResolvePath(resolved) || resolved == path) {
+    return false;
+  }
+  return DoStat((root + resolved).c_str(), &st) == 0;
+}
+
+int RageFileDriverDirect::GetFileSizeInBytes(const std::string& path) {
+  struct stat st;
+  return StatFile(root_, fdb_, path, st) ? static_cast<int>(st.st_size) : -1;
+}
+
+int RageFileDriverDirect::GetFileHash(const std::string& path) {
+  struct stat st;
+  return StatFile(root_, fdb_, path, st)
+             ? static_cast<int>(
+                   static_cast<unsigned int>(st.st_mtime) +
+                   static_cast<unsigned int>(st.st_size))
+             : -1;
+}
+#endif
+
 bool RageFileDriverDirect::Move(
     const std::string& raw_old_path, const std::string& raw_new_path) {
   if (root_ == "(empty)") {
@@ -163,8 +226,13 @@ bool RageFileDriverDirect::Move(
     const std::string dir = Dirname(new_path);
     CreateDirectories(root_ + dir);
   }
+#if defined(_WIN32)
   int size = fdb_->GetFileSize(old_path);
   int hash = fdb_->GetFileHash(old_path);
+#else
+  int size = -1;
+  int hash = -1;
+#endif
   TRACE(ssprintf(
       "rename \"%s\" -> \"%s\"", (root_ + old_path).c_str(),
       (root_ + new_path).c_str()));

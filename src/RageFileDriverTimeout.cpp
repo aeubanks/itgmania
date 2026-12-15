@@ -466,6 +466,40 @@ RageFileBasic* RageFileDriverTimeout::Open(
   return new RageFileObjTimeout(worker_, result->file_, result->size_, mode);
 }
 
+int RageFileDriverTimeout::GetFileSizeInBytes(const std::string& path) {
+  RageFileDriver* child_driver = worker_->GetChildDriver();
+  if (child_driver == nullptr) {
+    return -1;
+  }
+
+  auto result = std::make_shared<int>(-1);
+  if (!worker_->Run([child_driver, result, path] {
+        *result = child_driver->GetFileSizeInBytes(path);
+      })) {
+    LOG->Trace("GetFileSizeInBytes(%s) failed", path.c_str());
+    return -1;
+  }
+
+  return *result;
+}
+
+int RageFileDriverTimeout::GetFileHash(const std::string& path) {
+  RageFileDriver* child_driver = worker_->GetChildDriver();
+  if (child_driver == nullptr) {
+    return -1;
+  }
+
+  auto result = std::make_shared<int>(-1);
+  if (!worker_->Run([child_driver, result, path] {
+        *result = child_driver->GetFileHash(path);
+      })) {
+    LOG->Trace("GetFileHash(%s) failed", path.c_str());
+    return -1;
+  }
+
+  return *result;
+}
+
 void RageFileDriverTimeout::SetDeadline(float seconds) {
   auto deadline = std::chrono::steady_clock::time_point::max();
   if (seconds >= 0) {

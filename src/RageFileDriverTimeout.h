@@ -14,10 +14,12 @@ class RageFileDriverTimeout : public RageFileDriver {
   RageFileDriverTimeout(const std::string& path);
   virtual ~RageFileDriverTimeout();
 
-  RageFileBasic* Open(const std::string& path, int mode, int& err);
-  void FlushDirCache(const std::string& path);
-  bool Move(const std::string& old_path, const std::string& new_path);
-  bool Remove(const std::string& path);
+  RageFileBasic* Open(const std::string& path, int mode, int& err) override;
+  int GetFileSizeInBytes(const std::string& path) override;
+  int GetFileHash(const std::string& path) override;
+  void FlushDirCache(const std::string& path) override;
+  bool Move(const std::string& old_path, const std::string& new_path) override;
+  bool Remove(const std::string& path) override;
 
   void SetDeadline(float seconds);
 

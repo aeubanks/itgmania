@@ -13,10 +13,14 @@ class RageFileDriverDirect : public RageFileDriver {
  public:
   RageFileDriverDirect(const std::string& root);
 
-  RageFileBasic* Open(const std::string& path, int mode, int& error);
-  bool Move(const std::string& old_path, const std::string& new_path);
-  bool Remove(const std::string& path);
-  bool Remount(const std::string& path);
+  RageFileBasic* Open(const std::string& path, int mode, int& error) override;
+#if !defined(_WIN32)
+  int GetFileSizeInBytes(const std::string& path) override;
+  int GetFileHash(const std::string& path) override;
+#endif
+  bool Move(const std::string& old_path, const std::string& new_path) override;
+  bool Remove(const std::string& path) override;
+  bool Remount(const std::string& path) override;
 
  private:
   std::string root_;
