@@ -971,21 +971,41 @@ RageFileBasic* RageFileManager::Open(
   }
 }
 
-void RageFileManager::CacheFile(
-    const RageFileBasic* fb, const std::string& raw_path) {
-  g_Mutex->Lock();
-  std::map<const RageFileBasic*, LoadedDriver*>::iterator it =
-      g_mFileDriverMap.find(fb);
+void RageFileManager::Close(
+    RageFileBasic* fb, const std::string& raw_path, int mode) {
+  if (fb == nullptr) {
+    return;
+  }
+  if (!(mode & RageFile::WRITE)) {
+    delete fb;
+    return;
+  }
 
-  ASSERT_M(
-      it != g_mFileDriverMap.end(),
-      ssprintf("No recorded driver for file: %s", raw_path.c_str()));
+  LoadedDriver* loaded_driver = nullptr;
+  {
+    LockMut(*g_Mutex);
+    std::map<const RageFileBasic*, LoadedDriver*>::iterator it =
+        g_mFileDriverMap.find(fb);
+
+    ASSERT_M(
+        it != g_mFileDriverMap.end(),
+        ssprintf("No recorded driver for file: %s", raw_path.c_str()));
+
+    loaded_driver = it->second;
+    ++loaded_driver->refs_;
+    g_mFileDriverMap.erase(it);
+  }
+
+  delete fb;
 
   std::string path = raw_path;
   NormalizePath(path);
-  path = it->second->GetPath(path);
-  it->second->driver_->fdb_->CacheFile(path);
-  g_mFileDriverMap.erase(it);
+  path = loaded_driver->GetPath(path);
+  loaded_driver->driver_->fdb_->RefreshFile(path);
+
+  g_Mutex->Lock();
+  --loaded_driver->refs_;
+  g_Mutex->Broadcast();
   g_Mutex->Unlock();
 }
 

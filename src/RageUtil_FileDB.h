@@ -128,7 +128,7 @@ class FilenameDB {
 
   void GetFileSetCopy(const std::string& dir, FileSet& out);
   /* Probably slow, so override it. */
-  virtual void CacheFile(const std::string& path);
+  virtual void RefreshFile(const std::string& path);
 
  protected:
   RageEvent mutex_;
@@ -159,7 +159,7 @@ class FilenameDB {
 class NullFilenameDB : public FilenameDB {
  public:
   NullFilenameDB() { expire_seconds_ = -1; }
-  void CacheFile(const std::string& /* sPath */) {}
+  void RefreshFile(const std::string& /* sPath */) override {}
 };
 
 #endif

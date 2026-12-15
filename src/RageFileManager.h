@@ -64,7 +64,7 @@ class RageFileManager {
 
   /* Used only by RageFile: */
   RageFileBasic* Open(const std::string& path, int mode, int& error);
-  void CacheFile(const RageFileBasic* fb, const std::string& path);
+  void Close(RageFileBasic* fb, const std::string& path, int mode);
 
   /* Retrieve or release a reference to the low-level driver for a mountpoint.
    */

@@ -84,10 +84,7 @@ void RageFile::Close() {
   }
   RageFileBasic* file = file_;
   file_ = nullptr;
-  if (mode_ & WRITE) {
-    FILEMAN->CacheFile(file, path_);
-  }
-  delete file;
+  FILEMAN->Close(file, path_, mode_);
 }
 
 void RageFile::AssertOpen() const {

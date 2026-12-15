@@ -47,10 +47,10 @@ class DirectFilenameDB : public FilenameDB {
  public:
   DirectFilenameDB(std::string root);
   void SetRoot(std::string root);
-  void CacheFile(const std::string& path);
+  void RefreshFile(const std::string& path) override;
 
  protected:
-  virtual void PopulateFileSet(FileSet& fs, const std::string& path);
+  void PopulateFileSet(FileSet& fs, const std::string& path) override;
   std::string root_;
 };
 

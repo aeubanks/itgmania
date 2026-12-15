@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 #include "RageFile.h"
 #include "RageFileManager.h"
@@ -10,10 +11,19 @@ namespace {
 const char* kTestDir = "/unit_test_ragefile/";
 
 void RemoveTestDir() {
-  // FIXME: CreateDir leaves a newdir.temp.newdir file behind, and the stale
-  // cache hides it from DeleteRecursive. Flush first so cleanup can see it.
-  FILEMAN->FlushDirCache(kTestDir);
   FILEMAN->DeleteRecursive(kTestDir);
+  // Flush for inter-test isolation: FilenameDB::ResolvePath and DelFile use
+  // different trailing-slash keys, so DelFile can leave stale entries behind.
+  FILEMAN->FlushDirCache(kTestDir);
+}
+
+void WriteAndClose(
+    const std::string& path, const std::string& data,
+    int mode = RageFile::WRITE) {
+  RageFile file;
+  ASSERT_TRUE(file.Open(path, mode));
+  ASSERT_EQ(file.Write(data), static_cast<int>(data.size()));
+  file.Close();
 }
 
 class RageFileManagerCacheTest : public ::testing::Test {
@@ -170,4 +180,55 @@ TEST_F(RageFileManagerCacheTest, ReadOpenExactCaseInsensitiveAndErrors) {
     RageFile in;
     EXPECT_FALSE(in.Open(std::string(kTestDir) + "MixedDir", RageFile::READ));
   }
+}
+
+TEST_F(RageFileManagerCacheTest, WriteIntoCachedDirectoryUpdatesCache) {
+  FILEMAN->CreateDir(kTestDir);
+
+  // Verify CreateDir removed its temporary file and cache kTestDir.
+  std::vector<std::string> listing;
+  FILEMAN->GetDirListing(std::string(kTestDir) + "*", listing, false, false);
+  EXPECT_TRUE(listing.empty());
+
+  const std::string safe_path = std::string(kTestDir) + "safe.txt";
+  ASSERT_NO_FATAL_FAILURE(WriteAndClose(safe_path, "safe-write"));
+  EXPECT_TRUE(FILEMAN->DoesFileExist(safe_path));
+  EXPECT_TRUE(FILEMAN->IsAFile(safe_path));
+  EXPECT_EQ(FILEMAN->GetFileSizeInBytes(safe_path), 10);
+
+  const std::string streamed_path = std::string(kTestDir) + "streamed.txt";
+  const std::string reopened_path = std::string(kTestDir) + "reopened.txt";
+  RageFile file;
+  ASSERT_TRUE(file.Open(streamed_path, RageFile::WRITE | RageFile::STREAMED));
+  ASSERT_EQ(file.Write("streamed-data"), 13);
+
+  // Reopening the same RageFile triggers an implicit Close() on streamed_path.
+  ASSERT_TRUE(file.Open(reopened_path, RageFile::WRITE));
+  EXPECT_TRUE(FILEMAN->DoesFileExist(streamed_path));
+  EXPECT_TRUE(FILEMAN->IsAFile(streamed_path));
+  EXPECT_EQ(FILEMAN->GetFileSizeInBytes(streamed_path), 13);
+
+  ASSERT_EQ(file.Write("reopened"), 8);
+  file.Close();
+  EXPECT_TRUE(FILEMAN->DoesFileExist(reopened_path));
+  EXPECT_TRUE(FILEMAN->IsAFile(reopened_path));
+  EXPECT_EQ(FILEMAN->GetFileSizeInBytes(reopened_path), 8);
+}
+
+TEST_F(RageFileManagerCacheTest, OverwriteInCachedDirectoryUpdatesSizeAndHash) {
+  FILEMAN->CreateDir(kTestDir);
+
+  const std::string path = std::string(kTestDir) + "overwrite.txt";
+  ASSERT_NO_FATAL_FAILURE(WriteAndClose(path, "initial"));
+
+  ASSERT_TRUE(FILEMAN->IsAFile(path));
+  const int initial_size = FILEMAN->GetFileSizeInBytes(path);
+  const int initial_hash = FILEMAN->GetFileHash(path);
+  ASSERT_EQ(initial_size, 7);
+
+  ASSERT_NO_FATAL_FAILURE(WriteAndClose(path, "longer overwritten payload"));
+
+  EXPECT_TRUE(FILEMAN->IsAFile(path));
+  EXPECT_EQ(FILEMAN->GetFileSizeInBytes(path), 26);
+  EXPECT_NE(FILEMAN->GetFileHash(path), initial_hash);
 }

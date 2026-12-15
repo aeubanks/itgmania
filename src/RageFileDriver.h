@@ -24,7 +24,6 @@ class RageFileDriver {
   virtual int GetFileHash(const std::string& path);
   virtual int GetPathValue(const std::string& path);
   virtual void FlushDirCache(const std::string& path);
-  virtual void CacheFile(const std::string& /* sPath */) {}
   virtual bool Move(
       const std::string& /* sOldPath */, const std::string& /* sNewPath */) {
     return false;

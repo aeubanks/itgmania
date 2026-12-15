@@ -637,7 +637,7 @@ void FilenameDB::GetFileSetCopy(const std::string& dir, FileSet& out) {
   mutex_.Unlock(); /* locked by GetFileSet */
 }
 
-void FilenameDB::CacheFile(const std::string& path) {
+void FilenameDB::RefreshFile(const std::string& path) {
   LOG->Warn("Slow cache due to: %s", path.c_str());
   FlushDirCache(Dirname(path));
 }

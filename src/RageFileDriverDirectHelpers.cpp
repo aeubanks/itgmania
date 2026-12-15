@@ -168,7 +168,7 @@ void DirectFilenameDB::SetRoot(std::string root) {
   }
 }
 
-void DirectFilenameDB::CacheFile(const std::string& path) {
+void DirectFilenameDB::RefreshFile(const std::string& path) {
   CHECKPOINT_M(root_ + path);
   std::string dir = Dirname(path);
   FileSet* file_set = GetFileSet(dir, false);
@@ -185,6 +185,7 @@ void DirectFilenameDB::CacheFile(const std::string& path) {
   WIN32_FIND_DATA fd;
   HANDLE find_handle = DoFindFirstFile((root_ + path).c_str(), &fd);
   if (find_handle == INVALID_HANDLE_VALUE) {
+    file_set->files_.erase(File(Basename(path)));
     mutex_.Unlock();  // Locked by GetFileSet()
     return;
   }
@@ -194,6 +195,7 @@ void DirectFilenameDB::CacheFile(const std::string& path) {
   f.hash_ = static_cast<int64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32 |
             fd.ftLastWriteTime.dwLowDateTime;
 
+  file_set->files_.erase(f);
   file_set->files_.insert(f);
   FindClose(find_handle);
 #else
@@ -204,14 +206,13 @@ void DirectFilenameDB::CacheFile(const std::string& path) {
     if (errno != ENOENT) {
       // Warn in this case since this is unexpected (maybe due to some actual
       // filesystem issues like perms/long paths/etc).
-      // ENOENT is expected in some cases (like when we remove the file
-      // intentionally on Ctrl+Shift+R reloads/using the tempfile + rename
-      // flow, etc) so we don't want to log that as a warning.
+      // ENOENT can occur if the file was removed before caching or failed to
+      // materialize on close, so avoid warning for it.
       WARN(ssprintf(
           "Couldn't stat '%s' while caching file metadata: %s", path.c_str(),
           strerror(errno)));
     }
-    // Remove any old cached records and return early so we con't insert
+    // Remove any old cached records and return early so we don't insert
     // any bad metadata for a file that doesn't exist.
     file_set->files_.erase(f);
     mutex_.Unlock();  // Locked by GetFileSet()
@@ -222,6 +223,7 @@ void DirectFilenameDB::CacheFile(const std::string& path) {
     f.hash_ = st.st_mtime;
   }
 
+  file_set->files_.erase(f);
   file_set->files_.insert(f);
 #endif
   mutex_.Unlock();  // Locked by GetFileSet()
