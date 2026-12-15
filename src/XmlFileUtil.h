@@ -5,6 +5,8 @@
 
 class RageFileBasic;
 class XNode;
+class XmlReader;
+class XmlWriter;
 struct lua_State;
 
 /**
@@ -18,6 +20,8 @@ bool LoadFromFileShowErrors(XNode& xml, RageFileBasic& f);
 
 // Load/Save XML
 void Load(XNode* node, const std::string& xml, std::string& error_out);
+bool LoadNode(XmlReader& reader, XNode& node);
+void WriteNode(XmlWriter& writer, const XNode* node);
 std::string GetXML(const XNode* node);
 bool SaveToFile(
     const XNode* node, const std::string& file,

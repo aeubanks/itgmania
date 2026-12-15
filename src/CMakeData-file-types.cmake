@@ -2,12 +2,14 @@ list(APPEND SMDATA_FILE_TYPES_SRC
             "IniFile.cpp"
             "MsdFile.cpp"
             "XmlFile.cpp"
+            "XmlStream.cpp"
             "XmlToLua.cpp"
             "XmlFileUtil.cpp")
 list(APPEND SMDATA_FILE_TYPES_HPP
             "IniFile.h"
             "MsdFile.h"
             "XmlFile.h"
+            "XmlStream.h"
             "XmlToLua.h"
             "XmlFileUtil.h")
 

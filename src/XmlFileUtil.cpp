@@ -1,16 +1,16 @@
 #include "XmlFileUtil.h"
 
-#include <cctype>
 #include <cstddef>
-#include <map>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "LuaManager.h"
 #include "RageFile.h"
-#include "RageFileDriverMemory.h"
 #include "RageUtil.h"
 #include "XmlFile.h"
+#include "XmlStream.h"
 #include "global.h"
 
 bool XmlFileUtil::LoadFromFileShowErrors(XNode& xml, RageFileBasic& f) {
@@ -47,494 +47,95 @@ bool XmlFileUtil::LoadFromFileShowErrors(XNode& xml, const std::string& file) {
   return success;
 }
 
-static const char chXMLTagOpen = '<';
-static const char chXMLTagClose = '>';
-static const char chXMLQuestion =
-    '?';  // used in checking for meta tags: "<?TAG ... ?/>"
-static const char chXMLTagPre = '/';
-static const char chXMLExclamation = '!';
-static const char chXMLDash = '-';
+bool XmlFileUtil::LoadNode(XmlReader& reader, XNode& node) {
+  node.Clear();
+  node.SetName(std::string(reader.Name()));
 
-static std::map<std::string, std::string> g_mapEntitiesToChars;
-static std::map<char, std::string> g_mapCharsToEntities;
+  std::string_view attr_name;
+  std::string_view attr_val;
+  while (reader.NextAttribute(attr_name, attr_val)) {
+    node.AppendAttr(std::string(attr_name), std::string(attr_val));
+  }
+  if (reader.HasError()) {
+    return false;
+  }
 
-static void InitEntities() {
-  if (!g_mapEntitiesToChars.empty()) {
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
+  }
+
+  std::string_view text;
+  if (!reader.ReadLeadingText(text)) {
+    return false;
+  }
+  if (node.GetAttr(XNode::kTextAttribute) == nullptr) {
+    node.AppendAttr(XNode::kTextAttribute, std::string(text));
+  }
+
+  while (reader.NextChild()) {
+    auto child = std::make_unique<XNode>();
+    if (!LoadNode(reader, *child)) {
+      return false;
+    }
+    node.AppendChild(child.release());
+  }
+  return !reader.HasError();
+}
+
+void XmlFileUtil::WriteNode(XmlWriter& writer, const XNode* node) {
+  if (node == nullptr) {
     return;
   }
 
-  static struct Entity {
-    char c_;
-    const char* entity_;
-  } const kEntityTable[] = {
-      {
-          '&',
-          "amp",
-      },
-      {
-          '\"',
-          "quot",
-      },
-      {
-          '\'',
-          "apos",
-      },
-      {
-          '<',
-          "lt",
-      },
-      {
-          '>',
-          "gt",
-      }};
+  writer.BeginElement(node->GetName());
 
-  for (unsigned i = 0; i < ARRAYLEN(kEntityTable); ++i) {
-    const Entity& ent = kEntityTable[i];
-    g_mapEntitiesToChars[ent.entity_] = std::string(1, ent.c_);
-    g_mapCharsToEntities[ent.c_] = ent.entity_;
-  }
-}
-
-// skip spaces
-static void tcsskip(const std::string& s, std::string::size_type& i) {
-  i = s.find_first_not_of(" \t\r\n", i);
-}
-
-// put string of (psz~end) on ps string
-static void SetString(
-    const std::string& s, int start, int end, std::string* ps,
-    bool trim = false) {
-  if (trim) {
-    while (start < end && s[start] > 0 && isspace(s[start])) {
-      start++;
-    }
-    while (end - 1 >= start && s[end - 1] > 0 && isspace(s[end - 1])) {
-      end--;
-    }
-  }
-
-  int len = end - start;
-  if (len <= 0) {
-    return;
-  }
-
-  ps->assign(s, start, len);
-}
-
-// attr1="value1" attr2='value2' attr3=value3 />
-//                                            ^- return pointer
-// Desc   : loading attribute plain xml text
-// Param  : pszAttrs - xml of attributes
-//          pi = parser information
-// Return : advanced string pointer. (error return npos)
-namespace {
-std::string::size_type LoadAttributes(
-    XNode* node, const std::string& xml, std::string& error_out,
-    std::string::size_type offset) {
-  while (offset < xml.size()) {
-    tcsskip(xml, offset);
-    if (offset >= xml.size()) {
-      continue;
-    }
-
-    // close tag
-    if (offset < xml.size() &&
-        (xml[offset] == chXMLTagClose || xml[offset] == chXMLTagPre ||
-         xml[offset] == chXMLQuestion || xml[offset] == chXMLDash)) {
-      return offset;  // well-formed tag
-    }
-
-    // XML Attr Name
-    std::string::size_type end = xml.find_first_of(" =", offset);
-    if (end == xml.npos) {
-      // error
-      if (error_out.empty()) {
-        error_out =
-            ssprintf("<%s> attribute has error ", node->GetName().c_str());
-      }
-      return std::string::npos;
-    }
-
-    // XML Attr Name
-    std::string name;
-    SetString(xml, offset, end, &name);
-
-    // add new attribute
-    DEBUG_ASSERT(name.size());
-    XNodeValue* attr = node->AppendAttr(name);
-    offset = end;
-
-    // XML Attr Value
-    tcsskip(xml, offset);
-
-    if (offset < xml.size() && xml[offset] == '=') {
-      ++offset;
-
-      tcsskip(xml, offset);
-      if (offset >= xml.size()) {
-        continue;
-      }
-
-      // if " or '
-      // or none quote
-      char quote = xml[offset];
-      if (quote == '"' || quote == '\'') {
-        ++offset;
-        end = xml.find(quote, offset);
-      } else {
-        // XXX: This is invalid XML, should we be accepting it? -- Steve
-        // attr= value>
-        // none quote mode
-        end = xml.find_first_of(" >", offset);
-      }
-
-      if (end == xml.npos) {
-        // error
-        if (error_out.empty()) {
-          error_out = ssprintf(
-              "<%s> attribute text: couldn't find matching quote",
-              name.c_str());
-        }
-        return std::string::npos;
-      }
-
-      std::string value;
-      SetString(xml, offset, end, &value, true);
-      ReplaceEntityText(value, g_mapEntitiesToChars);
-      attr->SetValue(value);
-      offset = end;
-
-      if (quote == '"' || quote == '\'') {
-        ++offset;
-      }
-    }
-  }
-
-  // not well-formed tag
-  return std::string::npos;
-}
-
-// <TAG attr1="value1" attr2='value2' attr3=value3 >
-// </TAG>
-// or
-// <TAG />
-//        ^- return pointer
-// Desc   : load xml plain text
-// Param  : pszXml - plain xml text
-//          pi = parser information
-// Return : advanced string pointer  (error return npos)
-std::string::size_type LoadInternal(
-    XNode* p_node, const std::string& xml, std::string& error_out,
-    std::string::size_type offset) {
-  p_node->Clear();
-
-  // <
-  offset = xml.find(chXMLTagOpen, offset);
-  if (offset == std::string::npos) {
-    return std::string::npos;
-  }
-
-  // </
-  if (xml[offset + 1] == chXMLTagPre) {
-    return offset;
-  }
-
-  // <!--
-  if (!xml.compare(offset + 1, 3, "!--")) {
-    offset += 4;
-
-    // Find the close tag.
-    std::string::size_type end = xml.find("-->", offset);
-    if (end == std::string::npos) {
-      if (error_out.empty()) {
-        error_out = "Unterminated comment";
-      }
-
-      return std::string::npos;
-    }
-
-    // Skip -->.
-    offset = end + 3;
-
-    return LoadInternal(p_node, xml, error_out, offset);
-  }
-
-  // XML Node Tag Name Open
-  offset++;
-  std::string::size_type tag_end = xml.find_first_of(" \t\r\n/>", offset);
-  std::string name;
-  SetString(xml, offset, tag_end, &name);
-  p_node->SetName(name);
-  offset = tag_end;
-
-  // Generate XML Attribute List
-  offset = LoadAttributes(p_node, xml, error_out, offset);
-  if (offset == std::string::npos) {
-    return std::string::npos;
-  }
-
-  // alone tag <TAG ... /> or <?TAG ... ?> or <!-- ... -->
-  // current pointer:   ^               ^              ^
-
-  if (offset < xml.size() &&
-      (xml[offset] == chXMLTagPre || xml[offset] == chXMLQuestion ||
-       xml[offset] == chXMLDash)) {
-    offset++;
-
-    // skip over 2nd dash
-    if (offset < xml.size() && xml[offset] == chXMLDash) {
-      offset++;
-    }
-
-    if (offset == xml.size() || xml[offset] != chXMLTagClose) {
-      // error: <TAG ... / >
-      if (error_out.empty()) {
-        error_out = "Element must be closed.";
-      }
-
-      // ill-formed tag
-      return std::string::npos;
-    }
-
-    // well-formed tag
-    ++offset;
-
-    // UGLY: We want to ignore all XML meta tags.  So, since the Node we
-    // just loaded is a meta tag, then Load ourself again using the rest
-    // of the file until we reach a non-meta tag.
-    if (!p_node->GetName().empty() &&
-        (p_node->GetName()[0] == chXMLQuestion ||
-         p_node->GetName()[0] == chXMLExclamation)) {
-      offset = LoadInternal(p_node, xml, error_out, offset);
-    }
-
-    return offset;
-  }
-
-  // open/close tag <TAG ..> ... </TAG>
-  //                        ^- current pointer
-  if (p_node->GetAttr(XNode::kTextAttribute) == nullptr) {
-    // Text Value
-    ++offset;
-    std::string::size_type end = xml.find(chXMLTagOpen, offset);
-    if (end == std::string::npos) {
-      if (error_out.empty()) {
-        error_out = ssprintf(
-            "%s must be closed with </%s>", p_node->GetName().c_str(),
-            p_node->GetName().c_str());
-      }
-      // error cos not exist CloseTag </TAG>
-      return std::string::npos;
-    }
-
-    std::string value;
-    SetString(xml, offset, end, &value, true);
-
-    offset = end;
-    ReplaceEntityText(value, g_mapEntitiesToChars);
-
-    p_node->AppendAttr(XNode::kTextAttribute, value);
-  }
-
-  // generate child nodes
-  while (offset < xml.size()) {
-    XNode* node = new XNode;
-
-    offset = LoadInternal(node, xml, error_out, offset);
-    if (offset == std::string::npos) {
-      delete node;
-      return offset;
-    }
-
-    if (!node->GetName().empty()) {
-      p_node->AppendChild(node);
-    } else {
-      delete node;
-    }
-
-    // open/close tag <TAG ..> ... </TAG>
-    //                             ^- current pointer
-    // CloseTag case
-    if (offset + 1 < xml.size() && xml[offset] == chXMLTagOpen &&
-        xml[offset + 1] == chXMLTagPre) {
-      // </Close>
-      offset += 2;  // C
-
-      tcsskip(xml, offset);
-      if (offset >= xml.size()) {
-        continue;
-      }
-
-      std::string::size_type end = xml.find_first_of(" >", offset);
-      if (end == std::string::npos) {
-        if (error_out.empty()) {
-          error_out = ssprintf(
-              "it must be closed with </%s>", p_node->GetName().c_str());
-        }
-        // error
-        return std::string::npos;
-      }
-
-      std::string closename;
-      SetString(xml, offset, end, &closename);
-      offset = end + 1;
-      if (closename == p_node->GetName()) {
-        // wel-formed open/close
-        // return '>' or ' ' after pointer
-        return offset;
-      } else {
-        // not welformed open/close
-        if (error_out.empty()) {
-          error_out = ssprintf(
-              "'<%s> ... </%s>' is not well-formed.", p_node->GetName().c_str(),
-              closename.c_str());
-        }
-        return std::string::npos;
-      }
-    } else  // Alone child Tag Loaded
-    {
-      if (p_node->GetAttr(XNode::kTextAttribute) == nullptr &&
-          offset < xml.size() && xml[offset] != chXMLTagOpen) {
-        // Text Value
-        std::string::size_type end = xml.find(chXMLTagOpen, offset);
-        if (end == std::string::npos) {
-          // error cos not exist CloseTag </TAG>
-          if (error_out.empty()) {
-            error_out = ssprintf(
-                "it must be closed with </%s>", p_node->GetName().c_str());
-          }
-          return std::string::npos;
-        }
-
-        std::string value;
-        SetString(xml, offset, end, &value, true);
-
-        offset = end;
-        ReplaceEntityText(value, g_mapEntitiesToChars);
-        p_node->AppendAttr(XNode::kTextAttribute, value);
-      }
-    }
-  }
-
-  return offset;
-}
-
-bool GetXMLInternal(
-    const XNode* node, RageFileBasic& f, bool write_tabs, int& tab_base) {
-#define WRITE(x) \
-  if (f.Write(x) == -1) return false
-  // tab
-  WRITE("\r\n");
-  if (write_tabs) {
-    for (int i = 0; i < tab_base; i++) {
-      WRITE("\t");
-    }
-  }
-
-  // <TAG
-  WRITE("<");
-  WRITE(node->GetName());
-
-  // <TAG Attr1="Val1"
   FOREACH_CONST_Attr(node, p) {
     if (p->first == XNode::kTextAttribute) {
       continue;
     }
-    std::string attr(p->second->GetValue<std::string>());
-    ReplaceEntityText(attr, g_mapCharsToEntities);
-    WRITE(" ");
-    WRITE(p->first);
-    WRITE("='");
-    WRITE(attr);
-    WRITE("'");
+    std::string attr;
+    p->second->GetValue(attr);
+    writer.Attr(p->first, attr);
   }
 
-  if (node->ChildrenEmpty() &&
-      node->GetAttr(XNode::kTextAttribute) == nullptr) {
-    // <TAG Attr1="Val1"/> alone tag
-    WRITE("/>");
-  } else {
-    // <TAG Attr1="Val1"> and get child
-    WRITE(">");
+  FOREACH_CONST_Child(node, p) { WriteNode(writer, p); }
 
-    if (!node->ChildrenEmpty()) {
-      tab_base++;
-    }
-
-    FOREACH_CONST_Child(
-        node, p) if (!GetXMLInternal(p, f, write_tabs, tab_base)) return false;
-
-    // Text Value
-    const XNodeValue* text = node->GetAttr(XNode::kTextAttribute);
-    if (text != nullptr) {
-      if (!node->ChildrenEmpty()) {
-        WRITE("\r\n");
-        if (write_tabs) {
-          for (int i = 0; i < tab_base; i++) {
-            WRITE("\t");
-          }
-        }
-      }
-      std::string s;
-      text->GetValue(s);
-      ReplaceEntityText(s, g_mapCharsToEntities);
-      WRITE(s);
-    }
-
-    // </TAG> CloseTag
-    if (!node->ChildrenEmpty()) {
-      WRITE("\r\n");
-      if (write_tabs) {
-        for (int i = 0; i < tab_base - 1; i++) {
-          WRITE("\t");
-        }
-      }
-    }
-    WRITE("</");
-    WRITE(node->GetName());
-    WRITE(">");
-
-    if (!node->ChildrenEmpty()) {
-      tab_base--;
-    }
+  const XNodeValue* text = node->GetAttr(XNode::kTextAttribute);
+  if (text != nullptr) {
+    std::string s;
+    text->GetValue(s);
+    writer.Text(s);
   }
-  return true;
-#undef WRITE
+
+  writer.EndElement();
 }
-}  // namespace
 
 void XmlFileUtil::Load(
     XNode* node, const std::string& xml, std::string& error_out) {
-  InitEntities();
-  LoadInternal(node, xml, error_out, 0);
+  node->Clear();
+  XmlReader reader(xml);
+  if (reader.NextRoot()) {
+    LoadNode(reader, *node);
+  }
+  if (reader.HasError() && error_out.empty()) {
+    error_out = reader.GetError();
+  }
 }
 
 std::string XmlFileUtil::GetXML(const XNode* node) {
-  RageFileObjMem f;
-  int tab_base = 0;
-  InitEntities();
-  GetXMLInternal(node, f, true, tab_base);
-  return f.GetString();
+  XmlWriter writer(/*write_tabs=*/true);
+  WriteNode(writer, node);
+  return writer.TakeString();
 }
 
 bool XmlFileUtil::SaveToFile(
     const XNode* node, RageFileBasic& f, const std::string& stylesheet,
     bool write_tabs) {
-  f.PutLine("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>");
-  if (!stylesheet.empty()) {
-    f.PutLine(
-        "<?xml-stylesheet type=\"text/xsl\" href=\"" + stylesheet + "\"?>");
-  }
-  int tab_base = 0;
-  InitEntities();
-  if (!GetXMLInternal(node, f, write_tabs, tab_base)) {
-    return false;
-  }
-  f.PutLine("");
-  if (f.Flush() == -1) {
-    return false;
-  }
-  return true;
+  XmlWriter writer(f, write_tabs);
+  writer.WriteHeader(stylesheet);
+  WriteNode(writer, node);
+  writer.WriteNewline();
+  return writer.Flush();
 }
 
 bool XmlFileUtil::SaveToFile(
