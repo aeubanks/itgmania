@@ -548,6 +548,10 @@ if(WIN32)
           DESTINATION "${SM_FULL_INSTALLATION_PATH}")
   install(FILES "${SM_PROGRAM_DIR}/ITGmania.vdi"
           DESTINATION "${SM_FULL_INSTALLATION_PATH}")
+  if(MSVC)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${SM_FULL_INSTALLATION_PATH}")
+    include(InstallRequiredSystemLibraries)
+  endif()
 elseif(APPLE)
   # On macOS, just install the .app bundle - resources are already inside it
   install(TARGETS "${SM_EXE_NAME}" BUNDLE DESTINATION ".")
