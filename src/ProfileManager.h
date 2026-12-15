@@ -1,6 +1,7 @@
 #ifndef ProfileManager_H
 #define ProfileManager_H
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -45,8 +46,7 @@ class ProfileManager {
 
   bool CreateLocalProfile(std::string name, std::string& profile_id_out);
   void AddLocalProfileByID(
-      Profile* profile,
-      std::string profile_id);  // transfers ownership of pProfile
+      std::unique_ptr<Profile> profile, std::string profile_id);
   bool RenameLocalProfile(std::string profile_id, std::string new_name);
   bool DeleteLocalProfile(std::string profile_id);
   void GetLocalProfileIDs(std::vector<std::string>& profile_ids_out) const;

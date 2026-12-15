@@ -4,8 +4,11 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Character.h"
@@ -101,11 +104,7 @@ static std::string LocalProfileDirToID(const std::string& dir) {
 
 struct DirAndProfile {
   std::string dir_;
-  Profile profile_;
-  void swap(DirAndProfile& other) {
-    dir_.swap(other.dir_);
-    profile_.swap(other.profile_);
-  }
+  std::unique_ptr<Profile> profile_;
 };
 static std::vector<DirAndProfile> g_vLocalProfile;
 
@@ -479,8 +478,8 @@ const Profile* ProfileManager::GetProfileByGuid(const std::string& guid) const {
   }
 
   for (const DirAndProfile& dap : g_vLocalProfile) {
-    if (dap.profile_.guid_ == guid) {
-      return &dap.profile_;
+    if (dap.profile_->guid_ == guid) {
+      return dap.profile_.get();
     }
   }
 
@@ -495,7 +494,9 @@ std::string ProfileManager::GetPlayerName(PlayerNumber pn) const {
 void ProfileManager::UnloadAllLocalProfiles() { g_vLocalProfile.clear(); }
 
 static void add_category_to_global_list(std::vector<DirAndProfile>& cat) {
-  g_vLocalProfile.insert(g_vLocalProfile.end(), cat.begin(), cat.end());
+  g_vLocalProfile.insert(
+      g_vLocalProfile.end(), std::make_move_iterator(cat.begin()),
+      std::make_move_iterator(cat.end()));
 }
 
 template <typename CompareAscending>
@@ -507,11 +508,11 @@ static void LoadLocalProfiles(CompareAscending compare_ascending) {
 
   std::vector<DirAndProfile> categorized_profiles[NUM_ProfileType];
   for (const std::string& id : profile_ids) {
-    DirAndProfile derp;
-    derp.dir_ = id + "/";
-    derp.profile_.LoadTypeFromDir(derp.dir_);
-    derp.profile_.LoadEditableDataFromDir(derp.dir_);
-    categorized_profiles[derp.profile_.type_].push_back(derp);
+    DirAndProfile derp{id + "/", std::make_unique<Profile>()};
+    derp.profile_->LoadTypeFromDir(derp.dir_);
+    derp.profile_->LoadEditableDataFromDir(derp.dir_);
+    const ProfileType type = derp.profile_->type_;
+    categorized_profiles[type].push_back(std::move(derp));
   }
 
   auto compare = [ascending, compare_ascending](
@@ -522,12 +523,13 @@ static void LoadLocalProfiles(CompareAscending compare_ascending) {
     std::stable_sort(bucket.begin(), bucket.end(), compare);
   }
 
+  g_vLocalProfile.reserve(profile_ids.size());
   add_category_to_global_list(categorized_profiles[ProfileType_Guest]);
   add_category_to_global_list(categorized_profiles[ProfileType_Normal]);
   add_category_to_global_list(categorized_profiles[ProfileType_Test]);
 
   for (DirAndProfile& curr : g_vLocalProfile) {
-    curr.profile_.LoadAllFromDir(curr.dir_, PREFSMAN->sign_profile_data_);
+    curr.profile_->LoadAllFromDir(curr.dir_, PREFSMAN->sign_profile_data_);
   }
 }
 
@@ -552,13 +554,13 @@ void ProfileManager::RefreshLocalProfilesFromDisk() {
 
 void ProfileManager::LoadLocalProfilesByPriority() {
   LoadLocalProfiles([](const DirAndProfile& a, const DirAndProfile& b) {
-    return a.profile_.list_priority_ < b.profile_.list_priority_;
+    return a.profile_->list_priority_ < b.profile_->list_priority_;
   });
 }
 
 void ProfileManager::LoadLocalProfilesByName() {
   LoadLocalProfiles([](const DirAndProfile& a, const DirAndProfile& b) {
-    return CompareNoCase(a.profile_.display_name_, b.profile_.display_name_) <
+    return CompareNoCase(a.profile_->display_name_, b.profile_->display_name_) <
            0;
   });
 }
@@ -567,7 +569,7 @@ void ProfileManager::LoadLocalProfilesByName() {
 // profiles by date.
 void ProfileManager::LoadLocalProfilesByRecent() {
   LoadLocalProfiles([](const DirAndProfile& a, const DirAndProfile& b) {
-    return a.profile_.last_played_date_ > b.profile_.last_played_date_;
+    return a.profile_->last_played_date_ > b.profile_->last_played_date_;
   });
 }
 
@@ -575,7 +577,7 @@ void ProfileManager::LoadLocalProfilesByRecent() {
 // profiles by creation time.
 void ProfileManager::LoadLocalProfilesByCreationTime() {
   LoadLocalProfiles([](const DirAndProfile& a, const DirAndProfile& b) {
-    return a.profile_.creation_time_ > b.profile_.creation_time_;
+    return a.profile_->creation_time_ > b.profile_->creation_time_;
   });
 }
 
@@ -585,7 +587,7 @@ const Profile* ProfileManager::GetLocalProfile(
   for (const DirAndProfile& dap : g_vLocalProfile) {
     const std::string& other = dap.dir_;
     if (other == dir) {
-      return &dap.profile_;
+      return dap.profile_.get();
     }
   }
 
@@ -652,7 +654,7 @@ bool ProfileManager::CreateLocalProfile(
           profile_id.c_str()));
 
   // Create the new profile.
-  Profile* profile = new Profile;
+  auto profile = std::make_unique<Profile>();
   profile->display_name_ = name;
   profile->character_id_ = CHARMAN->GetRandomCharacter()->character_id_;
   profile->creation_time_ = DateTime::GetNowDateTime();
@@ -660,50 +662,41 @@ bool ProfileManager::CreateLocalProfile(
   // Save it to disk.
   std::string profile_dir = LocalProfileIDToDir(profile_id);
   if (!profile->SaveAllToDir(profile_dir, PREFSMAN->sign_profile_data_)) {
-    delete profile;
     profile_id_out = "";
     return false;
   }
 
-  AddLocalProfileByID(profile, profile_id);
+  AddLocalProfileByID(std::move(profile), profile_id);
 
   profile_id_out = profile_id;
   return true;
 }
 
-static void InsertProfileIntoList(DirAndProfile& derp) {
-  bool inserted = false;
-  derp.profile_.list_priority_ = 0;
-  int index = -1;
-  for (auto curr = g_vLocalProfile.begin(); curr != g_vLocalProfile.end();
-       ++curr) {
-    ++index;
-    if (curr->profile_.type_ > derp.profile_.type_) {
-      derp.profile_.SaveTypeToDir(derp.dir_);
-      g_vLocalProfile.insert(curr, derp);
-      inserted = true;
+static void InsertProfileIntoList(ProfileManager& pm, DirAndProfile derp) {
+  derp.profile_->list_priority_ = 0;
+  auto curr = g_vLocalProfile.begin();
+  for (; curr != g_vLocalProfile.end(); ++curr) {
+    if (curr->profile_->type_ > derp.profile_->type_) {
       break;
-    } else if (curr->profile_.type_ == derp.profile_.type_) {
-      ++derp.profile_.list_priority_;
+    }
+    if (curr->profile_->type_ == derp.profile_->type_) {
+      ++derp.profile_->list_priority_;
     }
   }
 
-  if (!inserted) {
-    derp.profile_.SaveTypeToDir(derp.dir_);
-    g_vLocalProfile.push_back(derp);
-  }
+  derp.profile_->SaveTypeToDir(derp.dir_);
+  const int index = static_cast<int>(curr - g_vLocalProfile.begin());
+  g_vLocalProfile.insert(curr, std::move(derp));
 
   // The above should run regardless of profile sort in case the user decides to
   // change back to priority sorting. If we're using Recent sorting, move the
   // new profile to the top, if we're using alphabetical find where it belongs.
   switch (PREFSMAN->profile_sort_order_) {
     case ProfileSortOrder_Recent:
-      PROFILEMAN->MoveProfileTopBottom(
-          index, PREFSMAN->profile_sort_order_ascending_);
+      pm.MoveProfileTopBottom(index, PREFSMAN->profile_sort_order_ascending_);
       break;
     case ProfileSortOrder_Alphabetical:
-      PROFILEMAN->MoveProfileSorted(
-          index, PREFSMAN->profile_sort_order_ascending_);
+      pm.MoveProfileSorted(index, PREFSMAN->profile_sort_order_ascending_);
       break;
     default:
       break;
@@ -711,7 +704,8 @@ static void InsertProfileIntoList(DirAndProfile& derp) {
 }
 
 void ProfileManager::AddLocalProfileByID(
-    Profile* profile, std::string profile_id) {
+    std::unique_ptr<Profile> profile, std::string profile_id) {
+  ASSERT(profile != nullptr);
   // make sure this id doesn't already exist
   ASSERT_M(
       GetLocalProfile(profile_id) == nullptr,
@@ -719,10 +713,8 @@ void ProfileManager::AddLocalProfileByID(
           "creating \"%s\" \"%s\" that already exists",
           profile->display_name_.c_str(), profile_id.c_str()));
 
-  DirAndProfile derp;
-  derp.dir_ = LocalProfileIDToDir(profile_id);
-  derp.profile_ = *profile;
-  InsertProfileIntoList(derp);
+  DirAndProfile derp{LocalProfileIDToDir(profile_id), std::move(profile)};
+  InsertProfileIntoList(*this, std::move(derp));
 }
 
 bool ProfileManager::RenameLocalProfile(
@@ -871,47 +863,51 @@ void ProfileManager::ChangeProfileType(int index, ProfileType new_type) {
   if (index < 0 || static_cast<size_t>(index) >= g_vLocalProfile.size()) {
     return;
   }
-  if (new_type == g_vLocalProfile[index].profile_.type_) {
+  if (new_type == g_vLocalProfile[index].profile_->type_) {
     return;
   }
-  DirAndProfile derp = g_vLocalProfile[index];
+  DirAndProfile derp = std::move(g_vLocalProfile[index]);
   g_vLocalProfile.erase(g_vLocalProfile.begin() + index);
-  derp.profile_.type_ = new_type;
-  InsertProfileIntoList(derp);
+  derp.profile_->type_ = new_type;
+  InsertProfileIntoList(*this, std::move(derp));
 }
 
 void ProfileManager::MoveProfileTopBottom(int index, bool top) {
   if (index < 0 || static_cast<size_t>(index) >= g_vLocalProfile.size()) {
     return;
   }
-
-  int swindex = 0;
-  // There may be guest profiles at the top of the list, so we need to skip over
-  // them if moving to the top. If we're moving the profile to the bottom we
-  // should stop once we find the first test profile.
-  for (size_t i = 0; i < g_vLocalProfile.size(); ++i) {
-    ProfileType type = g_vLocalProfile[i].profile_.type_;
-    if (!top) {
-      if (type == ProfileType_Test) {
-        break;
-      }
-    } else {
-      if (type != ProfileType_Guest) {
-        break;
-      }
-    }
-    swindex++;
-  }
-  if ((top && index < swindex) || (!top && index > swindex)) {
+  const size_t idx = static_cast<size_t>(index);
+  if (g_vLocalProfile[idx].profile_->type_ != ProfileType_Normal) {
     return;
   }
 
-  // Save the profile to move
-  DirAndProfile profile = g_vLocalProfile[index];
-  // Remove the profile from its current position
-  g_vLocalProfile.erase(g_vLocalProfile.begin() + index);
-  // Insert the profile at the beginning of the list
-  g_vLocalProfile.insert(g_vLocalProfile.begin() + swindex, profile);
+  // There may be guest profiles at the top of the list and test profiles at
+  // the bottom, so keep normal profiles within the normal partition.
+  if (top) {
+    size_t dest = 0;
+    while (dest < g_vLocalProfile.size() &&
+           g_vLocalProfile[dest].profile_->type_ == ProfileType_Guest) {
+      ++dest;
+    }
+    if (idx <= dest) {
+      return;
+    }
+    std::rotate(
+        g_vLocalProfile.begin() + dest, g_vLocalProfile.begin() + idx,
+        g_vLocalProfile.begin() + idx + 1);
+  } else {
+    size_t end = 0;
+    while (end < g_vLocalProfile.size() &&
+           g_vLocalProfile[end].profile_->type_ != ProfileType_Test) {
+      ++end;
+    }
+    if (idx + 1 >= end) {
+      return;
+    }
+    std::rotate(
+        g_vLocalProfile.begin() + idx, g_vLocalProfile.begin() + idx + 1,
+        g_vLocalProfile.begin() + end);
+  }
 }
 
 void ProfileManager::MoveProfileSorted(int index, bool ascending) {
@@ -923,7 +919,7 @@ void ProfileManager::MoveProfileSorted(int index, bool ascending) {
   // There may be guest profiles at the top of the list, so we need to skip over
   // them.
   for (size_t i = 0; i < g_vLocalProfile.size(); ++i) {
-    ProfileType type = g_vLocalProfile[i].profile_.type_;
+    ProfileType type = g_vLocalProfile[i].profile_->type_;
     if (type != ProfileType_Guest) {
       break;
     }
@@ -934,8 +930,8 @@ void ProfileManager::MoveProfileSorted(int index, bool ascending) {
     return;
   }
 
-  // Copy the profile to be moved
-  DirAndProfile temp = g_vLocalProfile[index];
+  // Move the profile out before reinserting it in sorted order.
+  DirAndProfile temp = std::move(g_vLocalProfile[index]);
 
   // Remove the profile from the list
   g_vLocalProfile.erase(g_vLocalProfile.begin() + index);
@@ -945,12 +941,12 @@ void ProfileManager::MoveProfileSorted(int index, bool ascending) {
       g_vLocalProfile.begin() + swindex, g_vLocalProfile.end(), temp,
       [ascending](const DirAndProfile& a, const DirAndProfile& b) {
         if (ascending) {
-          return a.profile_.display_name_ < b.profile_.display_name_;
+          return a.profile_->display_name_ < b.profile_->display_name_;
         } else {
-          return a.profile_.display_name_ > b.profile_.display_name_;
+          return a.profile_->display_name_ > b.profile_->display_name_;
         }
       });
-  g_vLocalProfile.insert(it, temp);
+  g_vLocalProfile.insert(it, std::move(temp));
 }
 
 void ProfileManager::MoveProfilePriority(int index, bool up) {
@@ -962,28 +958,31 @@ void ProfileManager::MoveProfilePriority(int index, bool up) {
   // to all the profiles of the same type.
   // bools are numbers, true evaluatues to 1.
   int swindex = index + ((up * -2) + 1);
-  ProfileType type = g_vLocalProfile[index].profile_.type_;
+  ProfileType type = g_vLocalProfile[index].profile_->type_;
   int priority = 0;
   for (size_t i = 0; i < g_vLocalProfile.size(); ++i) {
     DirAndProfile* curr = &g_vLocalProfile[i];
-    if (curr->profile_.type_ == type) {
-      if (curr->profile_.list_priority_ != priority) {
-        curr->profile_.list_priority_ = priority;
+    if (curr->profile_->type_ == type) {
+      if (curr->profile_->list_priority_ != priority) {
+        curr->profile_->list_priority_ = priority;
         if (i != static_cast<size_t>(index) &&
             i != static_cast<size_t>(swindex)) {
-          curr->profile_.SaveTypeToDir(curr->dir_);
+          curr->profile_->SaveTypeToDir(curr->dir_);
         }
       }
       ++priority;
-    } else if (curr->profile_.type_ > type) {
+    } else if (curr->profile_->type_ > type) {
       break;
     }
   }
   // Only swap if both indices are valid and the types match.
   if (swindex >= 0 && static_cast<size_t>(swindex) < g_vLocalProfile.size() &&
-      g_vLocalProfile[swindex].profile_.type_ ==
-          g_vLocalProfile[index].profile_.type_) {
-    g_vLocalProfile[index].swap(g_vLocalProfile[swindex]);
+      g_vLocalProfile[swindex].profile_->type_ ==
+          g_vLocalProfile[index].profile_->type_) {
+    std::swap(g_vLocalProfile[index], g_vLocalProfile[swindex]);
+    std::swap(
+        g_vLocalProfile[index].profile_->list_priority_,
+        g_vLocalProfile[swindex].profile_->list_priority_);
   }
 }
 
@@ -1178,7 +1177,7 @@ void ProfileManager::GetLocalProfileDisplayNames(
     std::vector<std::string>& profile_display_names_out) const {
   profile_display_names_out.clear();
   for (const DirAndProfile& i : g_vLocalProfile) {
-    profile_display_names_out.push_back(i.profile_.display_name_);
+    profile_display_names_out.push_back(i.profile_->display_name_);
   }
 }
 
@@ -1200,7 +1199,7 @@ std::string ProfileManager::GetLocalProfileIDFromIndex(int index) {
 }
 
 Profile* ProfileManager::GetLocalProfileFromIndex(int index) {
-  return &g_vLocalProfile[index].profile_;
+  return g_vLocalProfile[index].profile_.get();
 }
 
 int ProfileManager::GetNumLocalProfiles() const {
@@ -1210,7 +1209,7 @@ int ProfileManager::GetNumLocalProfiles() const {
 void ProfileManager::SetStatsPrefix(const std::string& prefix) {
   stats_prefix_ = prefix;
   for (size_t i = 0; i < g_vLocalProfile.size(); ++i) {
-    g_vLocalProfile[i].profile_.HandleStatsPrefixChange(
+    g_vLocalProfile[i].profile_->HandleStatsPrefixChange(
         g_vLocalProfile[i].dir_, PREFSMAN->sign_profile_data_);
   }
   FOREACH_PlayerNumber(pn) {

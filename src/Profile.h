@@ -89,9 +89,6 @@ class Profile {
    * Note: there are probably a lot of variables. */
   // When adding new score related data, add logic for handling it to
   // MergeScoresFromOtherProfile. -Kyz
-  // When adding any new fields, add them to SwapExceptPriority.  Anything not
-  // added to SwapExceptPriority won't be swapped correctly when the user
-  // changes the list priority of a profile. -Kyz
   Profile()
       : type_(ProfileType_Normal),
         list_priority_(0),
@@ -430,8 +427,6 @@ class Profile {
   void InitScreenshotData();
   void InitCalorieData();
   void ClearStats();
-
-  void swap(Profile& other);
 
   // Loading and saving
   bool HandleStatsPrefixChange(std::string dir, bool require_signature);
