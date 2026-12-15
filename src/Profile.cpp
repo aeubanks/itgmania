@@ -1,6 +1,7 @@
 #include "Profile.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -8,6 +9,8 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -40,7 +43,6 @@
 #include "RageThreads.h"
 #include "RageTimer.h"
 #include "RageUtil.h"
-#include "RageUtil/ConvertValue.h"
 #include "RageUtil/Regex.h"
 #include "Song.h"
 #include "SongManager.h"
@@ -54,6 +56,7 @@
 #include "UnlockManager.h"
 #include "XmlFile.h"
 #include "XmlFileUtil.h"
+#include "XmlStream.h"
 #include "global.h"
 
 const std::string STATS_XML = "Stats.xml";
@@ -1030,23 +1033,81 @@ void Profile::IncrementCategoryPlayCount(StepsType st, RankingCategory rc) {
   category_high_scores_[st][rc].IncrementPlayCount(now);
 }
 
+namespace {
+
+template <typename EnumT, typename ToStringFn>
+void WriteEnumCounts(
+    XmlWriter& writer, std::string_view tag, const int* counts, EnumT count,
+    ToStringFn to_string) {
+  writer.BeginElement(tag);
+  for (int i = 0; i < static_cast<int>(count); ++i) {
+    if (!counts[i]) {
+      continue;
+    }
+    writer.Element(to_string(static_cast<EnumT>(i)), counts[i]);
+  }
+  writer.EndElement();
+}
+
+template <typename EnumT, typename ToStringFn>
+bool LoadEnumCounts(
+    XmlReader& reader, int* counts, EnumT count, ToStringFn to_string) {
+  if (reader.EnterElement()) {
+    while (reader.NextChild()) {
+      std::string_view name = reader.Name();
+      for (int i = 0; i < static_cast<int>(count); ++i) {
+        if (name == to_string(static_cast<EnumT>(i))) {
+          if (!reader.ReadInt(counts[i])) {
+            return false;
+          }
+          break;
+        }
+      }
+    }
+  }
+  return !reader.HasError();
+}
+
+bool ReadSingleAttr(
+    XmlReader& reader, std::string_view attr, std::string& out, bool& found) {
+  found = false;
+  std::string_view name;
+  std::string_view val;
+  while (reader.NextAttribute(name, val)) {
+    if (name == attr) {
+      out.assign(val.data(), val.size());
+      found = true;
+    }
+  }
+  return !reader.HasError();
+}
+
+template <typename GetHslFn>
+bool LoadChildHighScoreList(
+    XmlReader& reader, bool& found_out, GetHslFn get_hsl) {
+  found_out = false;
+  if (reader.EnterElement()) {
+    while (reader.NextChild()) {
+      if (!found_out && reader.Name() == "HighScoreList") {
+        found_out = true;
+        if (!get_hsl().LoadFromXml(reader)) {
+          return false;
+        }
+      }
+    }
+  }
+  return !reader.HasError();
+}
+
+}  // namespace
+
 // Loading and saving
 #define WARN_PARSER \
   ShowWarningOrTrace(__FILE__, __LINE__, "Error parsing file.", true)
-#define WARN_AND_RETURN \
-  {                     \
-    WARN_PARSER;        \
-    return;             \
-  }
 #define WARN_AND_CONTINUE \
   {                       \
     WARN_PARSER;          \
     continue;             \
-  }
-#define WARN_AND_BREAK \
-  {                    \
-    WARN_PARSER;       \
-    break;             \
   }
 #define WARN_M(m)     \
   ShowWarningOrTrace( \
@@ -1055,14 +1116,6 @@ void Profile::IncrementCategoryPlayCount(StepsType st, RankingCategory rc) {
   {                            \
     WARN_M(m);                 \
     continue;                  \
-  }
-#define LOAD_NODE(X)                           \
-  {                                            \
-    const XNode* X = xml->GetChild(#X);        \
-    if (X == nullptr)                          \
-      LOG->Warn("Failed to read section " #X); \
-    else                                       \
-      Load##X##FromNode(X);                    \
   }
 
 void Profile::LoadCustomFunction(std::string dir, PlayerNumber pn) {
@@ -1362,13 +1415,25 @@ ProfileLoadResult Profile::LoadStatsFromDir(
   }
 
   LOG->Trace("Loading %s", fn.c_str());
-  XNode xml;
-  if (!XmlFileUtil::LoadFromFileShowErrors(xml, *file.get())) {
+  std::string xml_data;
+  if (file->Read(xml_data) == -1) {
+    std::string warning =
+        ssprintf("XML: LoadFromFile failed: %s", file->GetError().c_str());
+    LuaHelpers::ReportScriptError(warning, "XML_PARSE_ERROR");
+    return ProfileLoadResult_FailedTampered;
+  }
+
+  XmlReader reader(xml_data);
+  ProfileLoadResult result = LoadStatsXml(reader);
+  if (reader.HasError()) {
+    std::string warning =
+        ssprintf("XML: LoadFromFile failed: %s", reader.GetError().c_str());
+    LuaHelpers::ReportScriptError(warning, "XML_PARSE_ERROR");
     return ProfileLoadResult_FailedTampered;
   }
   LOG->Trace("Done.");
 
-  return LoadStatsXmlFromNode(&xml);
+  return result;
 }
 
 void Profile::LoadTypeFromDir(std::string dir) {
@@ -1408,45 +1473,63 @@ void Profile::LoadTypeFromDir(std::string dir) {
   }
 }
 
-ProfileLoadResult Profile::LoadStatsXmlFromNode(
-    const XNode* xml, bool ignore_editable) {
-  /* The placeholder stats.xml file has an <html> tag. Don't load it,
-   * but don't warn about it. */
-  if (xml->GetName() == "html") {
-    return ProfileLoadResult_FailedNoProfile;
-  }
-
-  if (xml->GetName() != "Stats") {
-    WARN_M(xml->GetName());
+ProfileLoadResult Profile::LoadStatsXml(XmlReader& reader) {
+  if (!reader.NextRoot()) {
+    if (!reader.HasError()) {
+      WARN_M(std::string());
+    }
     return ProfileLoadResult_FailedTampered;
   }
 
-  // These are loaded from Editable, so we usually want to ignore them here.
-  std::string name = display_name_;
-  std::string character_id = character_id_;
-  std::string last_used_high_score_name = last_used_high_score_name_;
-  int weight_pounds = weight_pounds_;
-  float voomax = voomax_;
-  int birth_year = birth_year_;
-  bool ignore_step_count_calories = ignore_step_count_calories_;
-  bool is_male = is_male_;
+  /* The placeholder stats.xml file has an <html> tag. Don't load it,
+   * but don't warn about it. */
+  if (reader.Name() == "html") {
+    return ProfileLoadResult_FailedNoProfile;
+  }
 
-  LOAD_NODE(GeneralData);
-  LOAD_NODE(SongScores);
-  LOAD_NODE(CourseScores);
-  LOAD_NODE(CategoryScores);
-  LOAD_NODE(ScreenshotData);
-  LOAD_NODE(CalorieData);
+  if (reader.Name() != "Stats") {
+    WARN_M(std::string(reader.Name()));
+    return ProfileLoadResult_FailedTampered;
+  }
 
-  if (ignore_editable) {
-    display_name_ = name;
-    character_id_ = character_id;
-    last_used_high_score_name_ = last_used_high_score_name;
-    weight_pounds_ = weight_pounds;
-    voomax_ = voomax;
-    birth_year_ = birth_year;
-    ignore_step_count_calories_ = ignore_step_count_calories;
-    is_male_ = is_male;
+  struct Section {
+    const char* name;
+    bool (Profile::*loader)(XmlReader&);
+    bool seen;
+  };
+  Section sections[] = {
+      {"GeneralData", &Profile::LoadGeneralData, false},
+      {"SongScores", &Profile::LoadSongScores, false},
+      {"CourseScores", &Profile::LoadCourseScores, false},
+      {"CategoryScores", &Profile::LoadCategoryScores, false},
+      {"ScreenshotData", &Profile::LoadScreenshotData, false},
+      {"CalorieData", &Profile::LoadCalorieData, false},
+  };
+
+  if (reader.EnterElement()) {
+    while (reader.NextChild()) {
+      std::string_view name = reader.Name();
+      for (Section& s : sections) {
+        if (name == s.name) {
+          if (!s.seen) {
+            s.seen = true;
+            if (!(this->*s.loader)(reader)) {
+              return ProfileLoadResult_FailedTampered;
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+  if (reader.HasError()) {
+    return ProfileLoadResult_FailedTampered;
+  }
+
+  for (const Section& s : sections) {
+    if (!s.seen) {
+      LOG->Warn("Failed to read section %s", s.name);
+    }
   }
 
   return ProfileLoadResult_Success;
@@ -1500,32 +1583,32 @@ bool Profile::SaveAllToDir(std::string dir, bool sign_data) const {
   return saved;
 }
 
-XNode* Profile::SaveStatsXmlCreateNode() const {
-  XNode* xml = new XNode("Stats");
+void Profile::WriteStatsXml(XmlWriter& writer) const {
+  writer.WriteHeader();
+  writer.BeginElement("Stats");
 
-  xml->AppendChild(SaveGeneralDataCreateNode());
-  xml->AppendChild(SaveSongScoresCreateNode());
-  xml->AppendChild(SaveCourseScoresCreateNode());
-  xml->AppendChild(SaveCategoryScoresCreateNode());
-  xml->AppendChild(SaveScreenshotDataCreateNode());
-  xml->AppendChild(SaveCalorieDataCreateNode());
+  WriteGeneralData(writer);
+  WriteSongScores(writer);
+  WriteCourseScores(writer);
+  WriteCategoryScores(writer);
+  WriteScreenshotData(writer);
+  WriteCalorieData(writer);
   if (SHOW_COIN_DATA.GetValue() && IsMachine()) {
-    xml->AppendChild(SaveCoinDataCreateNode());
+    WriteCoinData(writer);
   }
 
-  return xml;
+  writer.EndElement();
+  writer.WriteNewline();
 }
 
 bool Profile::SaveStatsXmlToDir(std::string dir, bool sign_data) const {
   LOG->Trace("SaveStatsXmlToDir: %s", dir.c_str());
-  std::unique_ptr<XNode> xml(SaveStatsXmlCreateNode());
 
   dir = dir + PROFILEMAN->GetStatsPrefix();
   // Save stats.xml
   std::string fn = dir + (g_bProfileDataCompress ? STATS_XML_GZ : STATS_XML);
 
   {
-    std::string error;
     RageFile f;
     if (!f.Open(fn, RageFile::WRITE)) {
       LuaHelpers::ReportScriptErrorFmt(
@@ -1536,28 +1619,28 @@ bool Profile::SaveStatsXmlToDir(std::string dir, bool sign_data) const {
     if (g_bProfileDataCompress) {
       RageFileObjGzip gzip(&f);
       gzip.Start();
-      if (!XmlFileUtil::SaveToFile(xml.get(), gzip, "", false)) {
+      XmlWriter writer(gzip, /*write_tabs=*/false);
+      WriteStatsXml(writer);
+      if (!writer.Flush()) {
         return false;
       }
 
       if (gzip.Finish() == -1) {
         return false;
       }
-
-      /* After successfully saving STATS_XML_GZ, remove any stray STATS_XML. */
-      if (FILEMAN->IsAFile(dir + STATS_XML)) {
-        FILEMAN->Remove(dir + STATS_XML);
-      }
     } else {
-      if (!XmlFileUtil::SaveToFile(xml.get(), f, "", false)) {
+      XmlWriter writer(f, /*write_tabs=*/false);
+      WriteStatsXml(writer);
+      if (!writer.Flush()) {
         return false;
       }
-
-      /* After successfully saving STATS_XML, remove any stray STATS_XML_GZ. */
-      if (FILEMAN->IsAFile(dir + STATS_XML_GZ)) {
-        FILEMAN->Remove(dir + STATS_XML_GZ);
-      }
     }
+  }
+
+  // After successfully saving, remove any stray file in the alternate format.
+  const std::string& stray = g_bProfileDataCompress ? STATS_XML : STATS_XML_GZ;
+  if (FILEMAN->IsAFile(dir + stray)) {
+    FILEMAN->Remove(dir + stray);
   }
 
   if (sign_data) {
@@ -1601,183 +1684,136 @@ void Profile::SaveEditableDataToDir(std::string dir) const {
   ini.WriteFile(dir + EDITABLE_INI);
 }
 
-XNode* Profile::SaveGeneralDataCreateNode() const {
-  XNode* general_data_node = new XNode("GeneralData");
+void Profile::WriteGeneralData(XmlWriter& writer) const {
+  writer.BeginElement("GeneralData");
 
   // TRICKY: These are write-only elements that are normally never read again.
   // This data is required by other apps (like internet ranking), but is
   // redundant to the game app.
-  general_data_node->AppendChild(
-      "DisplayName", GetDisplayNameOrHighScoreName());
-  general_data_node->AppendChild("CharacterID", character_id_);
-  general_data_node->AppendChild(
-      "LastUsedHighScoreName", last_used_high_score_name_);
-  general_data_node->AppendChild("WeightPounds", weight_pounds_);
-  general_data_node->AppendChild("Voomax", voomax_);
-  general_data_node->AppendChild("BirthYear", birth_year_);
-  general_data_node->AppendChild(
-      "IgnoreStepCountCalories", ignore_step_count_calories_);
-  general_data_node->AppendChild("IsMale", is_male_);
+  writer.Element("DisplayName", GetDisplayNameOrHighScoreName());
+  writer.Element("CharacterID", character_id_);
+  writer.Element("LastUsedHighScoreName", last_used_high_score_name_);
+  writer.Element("WeightPounds", weight_pounds_);
+  writer.Element("Voomax", voomax_);
+  writer.Element("BirthYear", birth_year_);
+  writer.Element("IgnoreStepCountCalories", ignore_step_count_calories_);
+  writer.Element("IsMale", is_male_);
 
-  general_data_node->AppendChild("IsMachine", IsMachine());
+  writer.Element("IsMachine", IsMachine());
 
-  general_data_node->AppendChild("Guid", guid_);
-  general_data_node->AppendChild("SortOrder", SortOrderToString(sort_order_));
-  general_data_node->AppendChild(
-      "LastDifficulty", DifficultyToString(last_difficulty_));
-  general_data_node->AppendChild(
+  writer.Element("Guid", guid_);
+  writer.Element("SortOrder", SortOrderToString(sort_order_));
+  writer.Element("LastDifficulty", DifficultyToString(last_difficulty_));
+  writer.Element(
       "LastCourseDifficulty", DifficultyToString(last_course_difficulty_));
   if (last_steps_type_ != StepsType_Invalid) {
-    general_data_node->AppendChild(
+    writer.Element(
         "LastStepsType", GAMEMAN->GetStepsTypeInfo(last_steps_type_).name_);
   }
-  general_data_node->AppendChild(last_song_.CreateNode());
-  general_data_node->AppendChild(last_course_.CreateNode());
-  general_data_node->AppendChild("CurrentCombo", current_combo_);
-  general_data_node->AppendChild("TotalSessions", total_sessions_);
-  general_data_node->AppendChild("TotalSessionSeconds", total_session_seconds_);
-  general_data_node->AppendChild(
-      "TotalGameplaySeconds", total_gameplay_seconds_);
-  general_data_node->AppendChild("TotalCaloriesBurned", total_calories_burned_);
-  general_data_node->AppendChild("GoalType", goal_type_);
-  general_data_node->AppendChild("GoalCalories", goal_calories_);
-  general_data_node->AppendChild("GoalSeconds", goal_seconds_);
-  general_data_node->AppendChild(
-      "LastPlayedMachineGuid", last_played_machine_guid_);
-  general_data_node->AppendChild(
-      "LastPlayedDate", last_played_date_.GetString());
-  general_data_node->AppendChild("TotalDancePoints", total_dance_points_);
-  general_data_node->AppendChild(
-      "NumExtraStagesPassed", num_extra_stages_passed_);
-  general_data_node->AppendChild(
-      "NumExtraStagesFailed", num_extra_stages_failed_);
-  general_data_node->AppendChild("NumToasties", num_toasties_);
-  general_data_node->AppendChild("TotalTapsAndHolds", total_taps_and_holds_);
-  general_data_node->AppendChild("TotalJumps", total_jumps_);
-  general_data_node->AppendChild("TotalHolds", total_holds_);
-  general_data_node->AppendChild("TotalRolls", total_rolls_);
-  general_data_node->AppendChild("TotalMines", total_mines_);
-  general_data_node->AppendChild("TotalHands", total_hands_);
-  general_data_node->AppendChild("TotalLifts", total_lifts_);
-
-  // Keep declared variables in a very local scope so they aren't
-  // accidentally used where they're not intended.  There's a lot of
-  // copying and pasting in this code.
+  last_song_.WriteToXml(writer);
+  last_course_.WriteToXml(writer);
+  writer.Element("CurrentCombo", current_combo_);
+  writer.Element("TotalSessions", total_sessions_);
+  writer.Element("TotalSessionSeconds", total_session_seconds_);
+  writer.Element("TotalGameplaySeconds", total_gameplay_seconds_);
+  writer.Element("TotalCaloriesBurned", total_calories_burned_);
+  writer.Element("GoalType", static_cast<int>(goal_type_));
+  writer.Element("GoalCalories", goal_calories_);
+  writer.Element("GoalSeconds", goal_seconds_);
+  writer.Element("LastPlayedMachineGuid", last_played_machine_guid_);
+  writer.Element("LastPlayedDate", last_played_date_.GetString());
+  writer.Element("TotalDancePoints", total_dance_points_);
+  writer.Element("NumExtraStagesPassed", num_extra_stages_passed_);
+  writer.Element("NumExtraStagesFailed", num_extra_stages_failed_);
+  writer.Element("NumToasties", num_toasties_);
+  writer.Element("TotalTapsAndHolds", total_taps_and_holds_);
+  writer.Element("TotalJumps", total_jumps_);
+  writer.Element("TotalHolds", total_holds_);
+  writer.Element("TotalRolls", total_rolls_);
+  writer.Element("TotalMines", total_mines_);
+  writer.Element("TotalHands", total_hands_);
+  writer.Element("TotalLifts", total_lifts_);
 
   {
-    XNode* default_modifiers =
-        general_data_node->AppendChild("DefaultModifiers");
-    for (std::pair<const std::string&, std::string> it : default_modifiers_) {
-      default_modifiers->AppendChild(it.first, it.second);
+    writer.BeginElement("DefaultModifiers");
+    for (const auto& it : default_modifiers_) {
+      writer.Element(it.first, it.second);
     }
+    writer.EndElement();
   }
 
   {
-    XNode* unlocks = general_data_node->AppendChild("Unlocks");
+    writer.BeginElement("Unlocks");
     for (const std::string& unlock_entry : unlocked_entry_ids_) {
-      XNode* entry = unlocks->AppendChild("UnlockEntry");
-      entry->AppendAttr("UnlockEntryID", unlock_entry);
+      writer.BeginElement("UnlockEntry");
+      writer.Attr("UnlockEntryID", unlock_entry);
       if (!UNLOCK_AUTH_STRING.GetValue().empty()) {
         std::string unlock_auth = BinaryToHex(CRYPTMAN->GetMD5ForString(
             unlock_entry + UNLOCK_AUTH_STRING.GetValue()));
-        entry->AppendAttr("Auth", unlock_auth);
+        writer.Attr("Auth", unlock_auth);
       }
+      writer.EndElement();
     }
+    writer.EndElement();
   }
 
-  {
-    XNode* num_songs_played_by_play_mode =
-        general_data_node->AppendChild("NumSongsPlayedByPlayMode");
-    FOREACH_ENUM(PlayMode, pm) {
-      // Don't save unplayed PlayModes.
-      if (!num_songs_played_by_play_mode_[pm]) {
-        continue;
-      }
-      num_songs_played_by_play_mode->AppendChild(
-          PlayModeToString(pm), num_songs_played_by_play_mode_[pm]);
-    }
-  }
+  WriteEnumCounts(
+      writer, "NumSongsPlayedByPlayMode", num_songs_played_by_play_mode_,
+      NUM_PlayMode, PlayModeToString);
 
   {
-    XNode* num_songs_played_by_style =
-        general_data_node->AppendChild("NumSongsPlayedByStyle");
+    writer.BeginElement("NumSongsPlayedByStyle");
     for (const std::pair<const StyleID, int>& iter :
          num_songs_played_by_style_) {
-      const StyleID& s = iter.first;
-      int num_plays = iter.second;
-
-      XNode* style_node = s.CreateNode();
-      style_node->AppendAttr(XNode::kTextAttribute, num_plays);
-
-      num_songs_played_by_style->AppendChild(style_node);
+      writer.BeginElement("Style");
+      iter.first.WriteAttrsToXml(writer);
+      writer.Text(iter.second);
+      writer.EndElement();
     }
+    writer.EndElement();
   }
 
-  {
-    XNode* num_songs_played_by_difficulty =
-        general_data_node->AppendChild("NumSongsPlayedByDifficulty");
-    FOREACH_ENUM(Difficulty, dc) {
-      if (!num_songs_played_by_difficulty_[dc]) {
-        continue;
-      }
-      num_songs_played_by_difficulty->AppendChild(
-          DifficultyToString(dc), num_songs_played_by_difficulty_[dc]);
-    }
-  }
+  WriteEnumCounts(
+      writer, "NumSongsPlayedByDifficulty", num_songs_played_by_difficulty_,
+      NUM_Difficulty, DifficultyToString);
 
   {
-    XNode* num_songs_played_by_meter =
-        general_data_node->AppendChild("NumSongsPlayedByMeter");
+    writer.BeginElement("NumSongsPlayedByMeter");
     for (int i = 0; i < MAX_METER + 1; i++) {
       if (!num_songs_played_by_meter_[i]) {
         continue;
       }
-      num_songs_played_by_meter->AppendChild(
-          ssprintf("Meter%d", i), num_songs_played_by_meter_[i]);
+      char tag[24] = "Meter";
+      auto result = std::to_chars(tag + 5, tag + sizeof(tag), i);
+      writer.Element(
+          std::string_view(tag, static_cast<size_t>(result.ptr - tag)),
+          num_songs_played_by_meter_[i]);
     }
+    writer.EndElement();
   }
 
-  general_data_node->AppendChild(
-      "NumTotalSongsPlayed", num_total_songs_played_);
+  writer.Element("NumTotalSongsPlayed", num_total_songs_played_);
 
-  {
-    XNode* num_stages_passed_by_play_mode =
-        general_data_node->AppendChild("NumStagesPassedByPlayMode");
-    FOREACH_ENUM(PlayMode, pm) {
-      // Don't save unplayed PlayModes.
-      if (!num_stages_passed_by_play_mode_[pm]) {
-        continue;
-      }
-      num_stages_passed_by_play_mode->AppendChild(
-          PlayModeToString(pm), num_stages_passed_by_play_mode_[pm]);
-    }
-  }
+  WriteEnumCounts(
+      writer, "NumStagesPassedByPlayMode", num_stages_passed_by_play_mode_,
+      NUM_PlayMode, PlayModeToString);
+  WriteEnumCounts(
+      writer, "NumStagesPassedByGrade", num_stages_passed_by_grade_, NUM_Grade,
+      GradeToString);
 
-  {
-    XNode* num_stages_passed_by_grade =
-        general_data_node->AppendChild("NumStagesPassedByGrade");
-    FOREACH_ENUM(Grade, g) {
-      if (!num_stages_passed_by_grade_[g]) {
-        continue;
-      }
-      num_stages_passed_by_grade->AppendChild(
-          GradeToString(g), num_stages_passed_by_grade_[g]);
-    }
-  }
-
-  // Load Lua UserTable from profile
+  // Write Lua UserTable from profile
   if (!IsMachine() && user_table_.IsSet()) {
     Lua* L = LUA->Get();
     user_table_.PushSelf(L);
-    XNode* user_table = XmlFileUtil::XNodeFromTable(L);
+    std::unique_ptr<XNode> user_table(XmlFileUtil::XNodeFromTable(L));
     LUA->Release(L);
 
     // XXX: XNodeFromTable returns a root node with the name "Layer".
     user_table->name_ = "UserTable";
-    general_data_node->AppendChild(user_table);
+    XmlFileUtil::WriteNode(writer, user_table.get());
   }
 
-  return general_data_node;
+  writer.EndElement();
 }
 
 ProfileLoadResult Profile::LoadEditableDataFromDir(std::string dir) {
@@ -1822,187 +1858,294 @@ ProfileLoadResult Profile::LoadEditableDataFromDir(std::string dir) {
   return ProfileLoadResult_Success;
 }
 
-void Profile::LoadGeneralDataFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "GeneralData");
+bool Profile::LoadGeneralData(XmlReader& reader) {
+  ASSERT(reader.Name() == "GeneralData");
 
-  std::string s;
-  const XNode* temp;
+  bool loaded_user_table = false;
 
-  node->GetChildValue("DisplayName", display_name_);
-  node->GetChildValue("CharacterID", character_id_);
-  node->GetChildValue("LastUsedHighScoreName", last_used_high_score_name_);
-  node->GetChildValue("WeightPounds", weight_pounds_);
-  node->GetChildValue("Voomax", voomax_);
-  node->GetChildValue("BirthYear", birth_year_);
-  node->GetChildValue("IgnoreStepCountCalories", ignore_step_count_calories_);
-  node->GetChildValue("IsMale", is_male_);
-  node->GetChildValue("Guid", guid_);
-  node->GetChildValue("SortOrder", s);
-  sort_order_ = StringToSortOrder(s);
-  node->GetChildValue("LastDifficulty", s);
-  last_difficulty_ = StringToDifficulty(s);
-  node->GetChildValue("LastCourseDifficulty", s);
-  last_course_difficulty_ = StringToDifficulty(s);
-  node->GetChildValue("LastStepsType", s);
-  last_steps_type_ = GAMEMAN->StringToStepsType(s);
-  temp = node->GetChild("Song");
-  if (temp) {
-    last_song_.LoadFromNode(temp);
-  }
-  temp = node->GetChild("Course");
-  if (temp) {
-    last_course_.LoadFromNode(temp);
-  }
-  node->GetChildValue("CurrentCombo", current_combo_);
-  node->GetChildValue("TotalSessions", total_sessions_);
-  node->GetChildValue("TotalSessionSeconds", total_session_seconds_);
-  node->GetChildValue("TotalGameplaySeconds", total_gameplay_seconds_);
-  node->GetChildValue("TotalCaloriesBurned", total_calories_burned_);
-  node->GetChildValue("GoalType", *ConvertValue<int>(&goal_type_));
-  node->GetChildValue("GoalCalories", goal_calories_);
-  node->GetChildValue("GoalSeconds", goal_seconds_);
-  node->GetChildValue("LastPlayedMachineGuid", last_played_machine_guid_);
-  node->GetChildValue("LastPlayedDate", s);
-  last_played_date_.FromString(s);
-  node->GetChildValue("TotalDancePoints", total_dance_points_);
-  node->GetChildValue("NumExtraStagesPassed", num_extra_stages_passed_);
-  node->GetChildValue("NumExtraStagesFailed", num_extra_stages_failed_);
-  node->GetChildValue("NumToasties", num_toasties_);
-  node->GetChildValue("TotalTapsAndHolds", total_taps_and_holds_);
-  node->GetChildValue("TotalJumps", total_jumps_);
-  node->GetChildValue("TotalHolds", total_holds_);
-  node->GetChildValue("TotalRolls", total_rolls_);
-  node->GetChildValue("TotalMines", total_mines_);
-  node->GetChildValue("TotalHands", total_hands_);
-  node->GetChildValue("TotalLifts", total_lifts_);
-
-  {
-    const XNode* default_modifiers = node->GetChild("DefaultModifiers");
-    if (default_modifiers) {
-      FOREACH_CONST_Child(default_modifiers, game_type) {
-        game_type->GetTextValue(default_modifiers_[game_type->GetName()]);
-      }
-    }
-  }
-
-  {
-    const XNode* unlocks = node->GetChild("Unlocks");
-    if (unlocks) {
-      FOREACH_CONST_Child(unlocks, unlock) {
-        std::string unlock_entry_id;
-        if (!unlock->GetAttrValue("UnlockEntryID", unlock_entry_id)) {
-          continue;
+  if (reader.EnterElement()) {
+    while (reader.NextChild()) {
+      std::string_view name = reader.Name();
+      if (name == "Guid") {
+        if (!reader.ReadText(guid_)) {
+          return false;
         }
-
-        if (!UNLOCK_AUTH_STRING.GetValue().empty()) {
-          std::string unlock_auth;
-          if (!unlock->GetAttrValue("Auth", unlock_auth)) {
-            continue;
+      } else if (name == "SortOrder") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        sort_order_ = StringToSortOrder(std::string(sv));
+      } else if (name == "LastDifficulty") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        last_difficulty_ = StringToDifficulty(std::string(sv));
+      } else if (name == "LastCourseDifficulty") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        last_course_difficulty_ = StringToDifficulty(std::string(sv));
+      } else if (name == "LastStepsType") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        last_steps_type_ = GAMEMAN->StringToStepsType(std::string(sv));
+      } else if (name == "Song") {
+        if (!last_song_.LoadFromXml(reader)) {
+          return false;
+        }
+      } else if (name == "Course") {
+        if (!last_course_.LoadFromXml(reader)) {
+          return false;
+        }
+      } else if (name == "CurrentCombo") {
+        if (!reader.ReadInt(current_combo_)) {
+          return false;
+        }
+      } else if (name == "TotalSessions") {
+        if (!reader.ReadInt(total_sessions_)) {
+          return false;
+        }
+      } else if (name == "TotalSessionSeconds") {
+        if (!reader.ReadInt(total_session_seconds_)) {
+          return false;
+        }
+      } else if (name == "TotalGameplaySeconds") {
+        if (!reader.ReadInt(total_gameplay_seconds_)) {
+          return false;
+        }
+      } else if (name == "TotalCaloriesBurned") {
+        if (!reader.ReadFloat(total_calories_burned_)) {
+          return false;
+        }
+      } else if (name == "GoalType") {
+        int gt = 0;
+        if (!reader.ReadInt(gt)) {
+          return false;
+        }
+        goal_type_ = static_cast<GoalType>(gt);
+      } else if (name == "GoalCalories") {
+        if (!reader.ReadInt(goal_calories_)) {
+          return false;
+        }
+      } else if (name == "GoalSeconds") {
+        if (!reader.ReadInt(goal_seconds_)) {
+          return false;
+        }
+      } else if (name == "LastPlayedMachineGuid") {
+        if (!reader.ReadText(last_played_machine_guid_)) {
+          return false;
+        }
+      } else if (name == "LastPlayedDate") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        last_played_date_.FromString(sv);
+      } else if (name == "TotalDancePoints") {
+        if (!reader.ReadInt(total_dance_points_)) {
+          return false;
+        }
+      } else if (name == "NumExtraStagesPassed") {
+        if (!reader.ReadInt(num_extra_stages_passed_)) {
+          return false;
+        }
+      } else if (name == "NumExtraStagesFailed") {
+        if (!reader.ReadInt(num_extra_stages_failed_)) {
+          return false;
+        }
+      } else if (name == "NumToasties") {
+        if (!reader.ReadInt(num_toasties_)) {
+          return false;
+        }
+      } else if (name == "TotalTapsAndHolds") {
+        if (!reader.ReadInt(total_taps_and_holds_)) {
+          return false;
+        }
+      } else if (name == "TotalJumps") {
+        if (!reader.ReadInt(total_jumps_)) {
+          return false;
+        }
+      } else if (name == "TotalHolds") {
+        if (!reader.ReadInt(total_holds_)) {
+          return false;
+        }
+      } else if (name == "TotalRolls") {
+        if (!reader.ReadInt(total_rolls_)) {
+          return false;
+        }
+      } else if (name == "TotalMines") {
+        if (!reader.ReadInt(total_mines_)) {
+          return false;
+        }
+      } else if (name == "TotalHands") {
+        if (!reader.ReadInt(total_hands_)) {
+          return false;
+        }
+      } else if (name == "TotalLifts") {
+        if (!reader.ReadInt(total_lifts_)) {
+          return false;
+        }
+      } else if (name == "DefaultModifiers") {
+        if (reader.EnterElement()) {
+          while (reader.NextChild()) {
+            std::string game_type(reader.Name());
+            if (!reader.ReadText(default_modifiers_[std::move(game_type)])) {
+              return false;
+            }
           }
-
-          std::string expected_unlock_auth =
-              BinaryToHex(CRYPTMAN->GetMD5ForString(
-                  unlock_entry_id + UNLOCK_AUTH_STRING.GetValue()));
-          if (unlock_auth != expected_unlock_auth) {
-            continue;
+        }
+        if (reader.HasError()) {
+          return false;
+        }
+      } else if (name == "Unlocks") {
+        if (reader.EnterElement()) {
+          while (reader.NextChild()) {
+            std::string unlock_entry_id;
+            std::string unlock_auth;
+            bool has_id = false;
+            bool has_auth = false;
+            std::string_view attr_name;
+            std::string_view attr_val;
+            while (reader.NextAttribute(attr_name, attr_val)) {
+              if (attr_name == "UnlockEntryID") {
+                unlock_entry_id.assign(attr_val.data(), attr_val.size());
+                has_id = true;
+              } else if (attr_name == "Auth") {
+                unlock_auth.assign(attr_val.data(), attr_val.size());
+                has_auth = true;
+              }
+            }
+            if (reader.HasError()) {
+              return false;
+            }
+            if (!has_id) {
+              continue;
+            }
+            if (!UNLOCK_AUTH_STRING.GetValue().empty()) {
+              if (!has_auth) {
+                continue;
+              }
+              std::string expected_unlock_auth =
+                  BinaryToHex(CRYPTMAN->GetMD5ForString(
+                      unlock_entry_id + UNLOCK_AUTH_STRING.GetValue()));
+              if (unlock_auth != expected_unlock_auth) {
+                continue;
+              }
+            }
+            unlocked_entry_ids_.insert(std::move(unlock_entry_id));
           }
         }
-
-        unlocked_entry_ids_.insert(unlock_entry_id);
-      }
-    }
-  }
-
-  {
-    const XNode* num_songs_played_by_play_mode =
-        node->GetChild("NumSongsPlayedByPlayMode");
-    if (num_songs_played_by_play_mode) {
-      FOREACH_ENUM(PlayMode, pm)
-      num_songs_played_by_play_mode->GetChildValue(
-          PlayModeToString(pm), num_songs_played_by_play_mode_[pm]);
-    }
-  }
-
-  {
-    const XNode* num_songs_played_by_style =
-        node->GetChild("NumSongsPlayedByStyle");
-    if (num_songs_played_by_style) {
-      FOREACH_CONST_Child(num_songs_played_by_style, style) {
-        if (style->GetName() != "Style") {
-          continue;
+        if (reader.HasError()) {
+          return false;
         }
-
-        StyleID id;
-        id.LoadFromNode(style);
-
-        if (!id.IsValid()) {
-          WARN_AND_CONTINUE;
+      } else if (name == "NumSongsPlayedByPlayMode") {
+        if (!LoadEnumCounts(
+                reader, num_songs_played_by_play_mode_, NUM_PlayMode,
+                PlayModeToString)) {
+          return false;
         }
-
-        style->GetTextValue(num_songs_played_by_style_[id]);
+      } else if (name == "NumSongsPlayedByStyle") {
+        if (reader.EnterElement()) {
+          while (reader.NextChild()) {
+            if (reader.Name() != "Style") {
+              continue;
+            }
+            StyleID id;
+            if (!id.LoadFromXml(reader)) {
+              return false;
+            }
+            if (!id.IsValid()) {
+              WARN_AND_CONTINUE;
+            }
+            int count = 0;
+            if (!reader.ReadInt(count)) {
+              return false;
+            }
+            num_songs_played_by_style_[std::move(id)] = count;
+          }
+        }
+        if (reader.HasError()) {
+          return false;
+        }
+      } else if (name == "NumSongsPlayedByDifficulty") {
+        if (!LoadEnumCounts(
+                reader, num_songs_played_by_difficulty_, NUM_Difficulty,
+                DifficultyToString)) {
+          return false;
+        }
+      } else if (name == "NumSongsPlayedByMeter") {
+        if (reader.EnterElement()) {
+          while (reader.NextChild()) {
+            std::string_view meter_name = reader.Name();
+            if (meter_name.size() > 5 &&
+                meter_name.compare(0, 5, "Meter") == 0) {
+              std::string_view num_sv = meter_name.substr(5);
+              if (num_sv.size() == 1 || num_sv[0] != '0') {
+                int meter = -1;
+                auto result = std::from_chars(
+                    num_sv.data(), num_sv.data() + num_sv.size(), meter);
+                if (result.ec == std::errc() &&
+                    result.ptr == num_sv.data() + num_sv.size() && meter >= 0 &&
+                    meter <= MAX_METER) {
+                  if (!reader.ReadInt(num_songs_played_by_meter_[meter])) {
+                    return false;
+                  }
+                }
+              }
+            }
+          }
+        }
+        if (reader.HasError()) {
+          return false;
+        }
+      } else if (name == "NumTotalSongsPlayed") {
+        if (!reader.ReadInt(num_total_songs_played_)) {
+          return false;
+        }
+      } else if (name == "NumStagesPassedByGrade") {
+        if (!LoadEnumCounts(
+                reader, num_stages_passed_by_grade_, NUM_Grade,
+                GradeToString)) {
+          return false;
+        }
+      } else if (name == "NumStagesPassedByPlayMode") {
+        if (!LoadEnumCounts(
+                reader, num_stages_passed_by_play_mode_, NUM_PlayMode,
+                PlayModeToString)) {
+          return false;
+        }
+      } else if (name == "UserTable") {
+        if (!IsMachine() && !loaded_user_table) {
+          loaded_user_table = true;
+          XNode user_table_node;
+          if (!XmlFileUtil::LoadNode(reader, user_table_node)) {
+            return false;
+          }
+          Lua* L = LUA->Get();
+          LuaHelpers::CreateTableFromXNode(L, &user_table_node);
+          user_table_.SetFromStack(L);
+          LUA->Release(L);
+        }
       }
+      // Write-only Editable fields and unknown tags are skipped by NextChild().
     }
   }
-
-  {
-    const XNode* num_songs_played_by_difficulty =
-        node->GetChild("NumSongsPlayedByDifficulty");
-    if (num_songs_played_by_difficulty) {
-      FOREACH_ENUM(Difficulty, dc)
-      num_songs_played_by_difficulty->GetChildValue(
-          DifficultyToString(dc), num_songs_played_by_difficulty_[dc]);
-    }
+  if (reader.HasError()) {
+    return false;
   }
 
-  {
-    const XNode* num_songs_played_by_meter =
-        node->GetChild("NumSongsPlayedByMeter");
-    if (num_songs_played_by_meter) {
-      for (int i = 0; i < MAX_METER + 1; i++) {
-        num_songs_played_by_meter->GetChildValue(
-            ssprintf("Meter%d", i), num_songs_played_by_meter_[i]);
-      }
-    }
-  }
-
-  node->GetChildValue("NumTotalSongsPlayed", num_total_songs_played_);
-
-  {
-    const XNode* num_stages_passed_by_grade =
-        node->GetChild("NumStagesPassedByGrade");
-    if (num_stages_passed_by_grade) {
-      FOREACH_ENUM(Grade, g)
-      num_stages_passed_by_grade->GetChildValue(
-          GradeToString(g), num_stages_passed_by_grade_[g]);
-    }
-  }
-
-  {
-    const XNode* num_stages_passed_by_play_mode =
-        node->GetChild("NumStagesPassedByPlayMode");
-    if (num_stages_passed_by_play_mode) {
-      FOREACH_ENUM(PlayMode, pm)
-      num_stages_passed_by_play_mode->GetChildValue(
-          PlayModeToString(pm), num_stages_passed_by_play_mode_[pm]);
-    }
-  }
-
-  // Build the custom data table from the existing XNode.
-  if (!IsMachine()) {
-    const XNode* user_table = node->GetChild("UserTable");
-
+  if (!IsMachine() && !loaded_user_table) {
     Lua* L = LUA->Get();
-
-    // If we have custom data, load it. Otherwise, make a blank table.
-    if (user_table) {
-      LuaHelpers::CreateTableFromXNode(L, user_table);
-    } else {
-      lua_newtable(L);
-    }
-
+    lua_newtable(L);
     user_table_.SetFromStack(L);
     LUA->Release(L);
   }
+  return true;
 }
 
 void Profile::AddStepTotals(
@@ -2101,13 +2244,10 @@ float Profile::CalculateCaloriesFromHeartRate(
          duration;
 }
 
-XNode* Profile::SaveSongScoresCreateNode() const {
+void Profile::WriteSongScores(XmlWriter& writer) const {
   CHECKPOINT_M("Getting the node to save song scores.");
 
-  const Profile* profile = this;
-  ASSERT(profile != nullptr);
-
-  XNode* node = new XNode("SongScores");
+  writer.BeginElement("SongScores");
 
   for (const std::pair<const SongID, HighScoresForASong>& i :
        song_high_scores_) {
@@ -2115,84 +2255,107 @@ XNode* Profile::SaveSongScoresCreateNode() const {
     const HighScoresForASong& song = i.second;
 
     // skip songs that have never been played
-    if (profile->GetSongNumTimesPlayed(song_id) == 0) {
+    if (song.GetNumTimesPlayed() == 0) {
       continue;
     }
 
-    XNode* song_node = node->AppendChild(song_id.CreateNode());
+    writer.BeginElement("Song");
+    song_id.WriteAttrsToXml(writer);
 
-    int j_check2 = song.steps_high_scores_.size();
-    int j_check1 = 0;
     for (const std::pair<const StepsID, HighScoresForASteps>& j :
          song.steps_high_scores_) {
-      j_check1++;
-      ASSERT(j_check1 <= j_check2);
       const StepsID& steps_id = j.first;
-      const HighScoresForASteps& steps = j.second;
-
-      const HighScoreList& hsl = steps.hsl_;
+      const HighScoreList& hsl = j.second.hsl_;
 
       // skip steps that have never been played
       if (hsl.GetNumTimesPlayed() == 0) {
         continue;
       }
 
-      XNode* steps_node = song_node->AppendChild(steps_id.CreateNode());
-
-      steps_node->AppendChild(hsl.CreateNode());
+      writer.BeginElement("Steps");
+      steps_id.WriteAttrsToXml(writer);
+      hsl.WriteToXml(writer);
+      writer.EndElement();
     }
+
+    writer.EndElement();
   }
 
-  return node;
+  writer.EndElement();
 }
 
-void Profile::LoadSongScoresFromNode(const XNode* song_scores) {
+bool Profile::LoadSongScores(XmlReader& reader) {
   CHECKPOINT_M("Loading the node that contains song scores.");
 
-  ASSERT(song_scores->GetName() == "SongScores");
+  ASSERT(reader.Name() == "SongScores");
 
-  FOREACH_CONST_Child(song_scores, song) {
-    if (song->GetName() != "Song") {
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
+  }
+
+  while (reader.NextChild()) {
+    if (reader.Name() != "Song") {
       continue;
     }
 
     SongID song_id;
-    song_id.LoadFromNode(song);
+    if (!song_id.LoadFromXml(reader)) {
+      return false;
+    }
     // Allow invalid songs so that scores aren't deleted for people that use
     // AdditionalSongsFolders and change it frequently. -Kyz
-    // if( !songID.IsValid() )
-    //	continue;
 
-    FOREACH_CONST_Child(song, steps) {
-      if (steps->GetName() != "Steps") {
+    if (!reader.EnterElement()) {
+      if (reader.HasError()) {
+        return false;
+      }
+      continue;
+    }
+
+    HighScoresForASong* hs_song = nullptr;
+    while (reader.NextChild()) {
+      if (reader.Name() != "Steps") {
         continue;
       }
 
       StepsID steps_id;
-      steps_id.LoadFromNode(steps);
+      if (!steps_id.LoadFromXml(reader)) {
+        return false;
+      }
       if (!steps_id.IsValid()) {
         WARN_AND_CONTINUE;
       }
 
-      const XNode* high_score_list_node = steps->GetChild("HighScoreList");
-      if (high_score_list_node == nullptr) {
-        WARN_AND_CONTINUE;
+      bool found_hsl = false;
+      if (!LoadChildHighScoreList(reader, found_hsl, [&]() -> HighScoreList& {
+            if (hs_song == nullptr) {
+              auto it = song_high_scores_.try_emplace(
+                  song_high_scores_.end(), std::move(song_id));
+              hs_song = &it->second;
+            }
+            auto steps_it = hs_song->steps_high_scores_.try_emplace(
+                hs_song->steps_high_scores_.end(), std::move(steps_id));
+            return steps_it->second.hsl_;
+          })) {
+        return false;
       }
 
-      HighScoreList& hsl =
-          song_high_scores_[song_id].steps_high_scores_[steps_id].hsl_;
-      hsl.LoadFromNode(high_score_list_node);
+      if (!found_hsl) {
+        WARN_AND_CONTINUE;
+      }
+    }
+    if (reader.HasError()) {
+      return false;
     }
   }
+
+  return !reader.HasError();
 }
 
-XNode* Profile::SaveCourseScoresCreateNode() const {
+void Profile::WriteCourseScores(XmlWriter& writer) const {
   CHECKPOINT_M("Getting the node to save course scores.");
 
-  const Profile* profile = this;
-  ASSERT(profile != nullptr);
-
-  XNode* node = new XNode("CourseScores");
+  writer.BeginElement("CourseScores");
 
   for (const std::pair<const CourseID, HighScoresForACourse>& i :
        course_high_scores_) {
@@ -2200,54 +2363,60 @@ XNode* Profile::SaveCourseScoresCreateNode() const {
     const HighScoresForACourse& course = i.second;
 
     // skip courses that have never been played
-    if (profile->GetCourseNumTimesPlayed(course_id) == 0) {
+    if (course.GetNumTimesPlayed() == 0) {
       continue;
     }
 
-    XNode* course_node = node->AppendChild(course_id.CreateNode());
+    writer.BeginElement("Course");
+    course_id.WriteAttrsToXml(writer);
 
     for (const std::pair<const TrailID, HighScoresForATrail>& j :
          course.trail_high_scores_) {
       const TrailID& trail_id = j.first;
-      const HighScoresForATrail& trail = j.second;
+      const HighScoreList& hsl = j.second.hsl_;
 
-      const HighScoreList& hsl = trail.hsl_;
-
-      // skip steps that have never been played
+      // skip trails that have never been played
       if (hsl.GetNumTimesPlayed() == 0) {
         continue;
       }
 
-      XNode* trail_node = course_node->AppendChild(trail_id.CreateNode());
-
-      trail_node->AppendChild(hsl.CreateNode());
+      writer.BeginElement("Trail");
+      trail_id.WriteAttrsToXml(writer);
+      hsl.WriteToXml(writer);
+      writer.EndElement();
     }
+
+    writer.EndElement();
   }
 
-  return node;
+  writer.EndElement();
 }
 
-void Profile::LoadCourseScoresFromNode(const XNode* course_scores) {
+bool Profile::LoadCourseScores(XmlReader& reader) {
   CHECKPOINT_M("Loading the node that contains course scores.");
 
-  ASSERT(course_scores->GetName() == "CourseScores");
+  ASSERT(reader.Name() == "CourseScores");
+
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
+  }
 
   std::vector<Course*> all_courses;
-  SONGMAN->GetAllCourses(all_courses, true);
+  bool loaded_all_courses = false;
 
-  FOREACH_CONST_Child(course_scores, course) {
-    if (course->GetName() != "Course") {
+  while (reader.NextChild()) {
+    if (reader.Name() != "Course") {
       continue;
     }
 
     CourseID course_id;
-    course_id.LoadFromNode(course);
+    if (!course_id.LoadFromXml(reader)) {
+      return false;
+    }
     // Allow invalid courses so that scores aren't deleted for people that use
     // AdditionalCoursesFolders and change it frequently. -Kyz
-    // if( !courseID.IsValid() )
-    //	WARN_AND_CONTINUE;
 
-    // Backward compatability hack to fix importing scores of old style
+    // Backward compatibility hack to fix importing scores of old style
     // courses that weren't in group folder but have now been moved into
     // a group folder:
     // If the courseID doesn't resolve, then take the file name part of sPath
@@ -2255,6 +2424,10 @@ void Profile::LoadCourseScoresFromNode(const XNode* course_scores) {
     {
       Course* p_c = course_id.ToCourse();
       if (p_c == nullptr) {
+        if (!loaded_all_courses) {
+          SONGMAN->GetAllCourses(all_courses, true);
+          loaded_all_courses = true;
+        }
         std::string dir, f_name, ext;
         splitpath(course_id.GetPath(), dir, f_name, ext);
         std::string full_file_name = f_name + ext;
@@ -2271,78 +2444,106 @@ void Profile::LoadCourseScoresFromNode(const XNode* course_scores) {
       }
     }
 
-    FOREACH_CONST_Child(course, trail) {
-      if (trail->GetName() != "Trail") {
+    if (!reader.EnterElement()) {
+      if (reader.HasError()) {
+        return false;
+      }
+      continue;
+    }
+
+    HighScoresForACourse* hs_course = nullptr;
+    while (reader.NextChild()) {
+      if (reader.Name() != "Trail") {
         continue;
       }
 
       TrailID trail_id;
-      trail_id.LoadFromNode(trail);
+      if (!trail_id.LoadFromXml(reader)) {
+        return false;
+      }
       if (!trail_id.IsValid()) {
         WARN_AND_CONTINUE;
       }
 
-      const XNode* high_score_list_node = trail->GetChild("HighScoreList");
-      if (high_score_list_node == nullptr) {
-        WARN_AND_CONTINUE;
+      bool found_hsl = false;
+      if (!LoadChildHighScoreList(reader, found_hsl, [&]() -> HighScoreList& {
+            if (hs_course == nullptr) {
+              auto it = course_high_scores_.try_emplace(
+                  course_high_scores_.end(), std::move(course_id));
+              hs_course = &it->second;
+            }
+            auto trail_it = hs_course->trail_high_scores_.try_emplace(
+                hs_course->trail_high_scores_.end(), std::move(trail_id));
+            return trail_it->second.hsl_;
+          })) {
+        return false;
       }
 
-      HighScoreList& hsl =
-          course_high_scores_[course_id].trail_high_scores_[trail_id].hsl_;
-      hsl.LoadFromNode(high_score_list_node);
+      if (!found_hsl) {
+        WARN_AND_CONTINUE;
+      }
+    }
+    if (reader.HasError()) {
+      return false;
     }
   }
+
+  return !reader.HasError();
 }
 
-XNode* Profile::SaveCategoryScoresCreateNode() const {
+void Profile::WriteCategoryScores(XmlWriter& writer) const {
   CHECKPOINT_M("Getting the node that saves category scores.");
 
-  const Profile* profile = this;
-  ASSERT(profile != nullptr);
-
-  XNode* node = new XNode("CategoryScores");
+  writer.BeginElement("CategoryScores");
 
   FOREACH_ENUM(StepsType, st) {
     // skip steps types that have never been played
-    if (profile->GetCategoryNumTimesPlayed(st) == 0) {
+    if (GetCategoryNumTimesPlayed(st) == 0) {
       continue;
     }
 
-    XNode* steps_type_node = node->AppendChild("StepsType");
-    steps_type_node->AppendAttr("Type", GAMEMAN->GetStepsTypeInfo(st).name_);
+    writer.BeginElement("StepsType");
+    writer.Attr("Type", GAMEMAN->GetStepsTypeInfo(st).name_);
 
     FOREACH_ENUM(RankingCategory, rc) {
+      const HighScoreList& hsl = GetCategoryHighScoreList(st, rc);
       // skip steps types/categories that have never been played
-      if (profile->GetCategoryHighScoreList(st, rc).GetNumTimesPlayed() == 0) {
+      if (hsl.GetNumTimesPlayed() == 0) {
         continue;
       }
 
-      XNode* ranking_category_node =
-          steps_type_node->AppendChild("RankingCategory");
-      ranking_category_node->AppendAttr("Type", RankingCategoryToString(rc));
-
-      const HighScoreList& hsl =
-          profile->GetCategoryHighScoreList((StepsType)st, (RankingCategory)rc);
-
-      ranking_category_node->AppendChild(hsl.CreateNode());
+      writer.BeginElement("RankingCategory");
+      writer.Attr("Type", RankingCategoryToString(rc));
+      hsl.WriteToXml(writer);
+      writer.EndElement();
     }
+
+    writer.EndElement();
   }
 
-  return node;
+  writer.EndElement();
 }
 
-void Profile::LoadCategoryScoresFromNode(const XNode* category_scores) {
+bool Profile::LoadCategoryScores(XmlReader& reader) {
   CHECKPOINT_M("Loading the node that contains category scores.");
 
-  ASSERT(category_scores->GetName() == "CategoryScores");
+  ASSERT(reader.Name() == "CategoryScores");
 
-  FOREACH_CONST_Child(category_scores, steps_type) {
-    if (steps_type->GetName() != "StepsType") {
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
+  }
+
+  while (reader.NextChild()) {
+    if (reader.Name() != "StepsType") {
       continue;
     }
 
     std::string str;
-    if (!steps_type->GetAttrValue("Type", str)) {
+    bool has_type = false;
+    if (!ReadSingleAttr(reader, "Type", str, has_type)) {
+      return false;
+    }
+    if (!has_type) {
       WARN_AND_CONTINUE;
     }
     StepsType st = GAMEMAN->StringToStepsType(str);
@@ -2350,29 +2551,48 @@ void Profile::LoadCategoryScoresFromNode(const XNode* category_scores) {
       WARN_AND_CONTINUE_M(str);
     }
 
-    FOREACH_CONST_Child(steps_type, radar_category) {
-      if (radar_category->GetName() != "RankingCategory") {
+    if (!reader.EnterElement()) {
+      if (reader.HasError()) {
+        return false;
+      }
+      continue;
+    }
+
+    while (reader.NextChild()) {
+      if (reader.Name() != "RankingCategory") {
         continue;
       }
 
-      if (!radar_category->GetAttrValue("Type", str)) {
+      std::string rc_str;
+      bool has_rc_type = false;
+      if (!ReadSingleAttr(reader, "Type", rc_str, has_rc_type)) {
+        return false;
+      }
+      if (!has_rc_type) {
         WARN_AND_CONTINUE;
       }
-      RankingCategory rc = StringToRankingCategory(str);
+      RankingCategory rc = StringToRankingCategory(rc_str);
       if (rc == RankingCategory_Invalid) {
-        WARN_AND_CONTINUE_M(str);
+        WARN_AND_CONTINUE_M(rc_str);
       }
 
-      const XNode* high_score_list_node =
-          radar_category->GetChild("HighScoreList");
-      if (high_score_list_node == nullptr) {
+      bool found_hsl = false;
+      if (!LoadChildHighScoreList(reader, found_hsl, [&]() -> HighScoreList& {
+            return this->GetCategoryHighScoreList(st, rc);
+          })) {
+        return false;
+      }
+
+      if (!found_hsl) {
         WARN_AND_CONTINUE;
       }
-
-      HighScoreList& hsl = this->GetCategoryHighScoreList(st, rc);
-      hsl.LoadFromNode(high_score_list_node);
+    }
+    if (reader.HasError()) {
+      return false;
     }
   }
+
+  return !reader.HasError();
 }
 
 void Profile::SaveStatsWebPageToDir(std::string) const {
@@ -2383,80 +2603,95 @@ void Profile::AddScreenshot(const Screenshot& screenshot) {
   screenshots_.push_back(screenshot);
 }
 
-void Profile::LoadScreenshotDataFromNode(const XNode* screenshot_data) {
+bool Profile::LoadScreenshotData(XmlReader& reader) {
   CHECKPOINT_M("Loading the node containing screenshot data.");
 
-  ASSERT(screenshot_data->GetName() == "ScreenshotData");
-  FOREACH_CONST_Child(screenshot_data, screenshot) {
-    if (screenshot->GetName() != "Screenshot") {
-      WARN_AND_CONTINUE_M(screenshot->GetName());
+  ASSERT(reader.Name() == "ScreenshotData");
+
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
+  }
+
+  while (reader.NextChild()) {
+    if (reader.Name() != "Screenshot") {
+      WARN_AND_CONTINUE_M(std::string(reader.Name()));
     }
 
     Screenshot ss;
-    ss.LoadFromNode(screenshot);
-
-    screenshots_.push_back(ss);
-  }
-}
-
-XNode* Profile::SaveScreenshotDataCreateNode() const {
-  CHECKPOINT_M("Getting the node containing screenshot data.");
-
-  const Profile* profile = this;
-  ASSERT(profile != nullptr);
-
-  XNode* node = new XNode("ScreenshotData");
-
-  for (const Screenshot& ss : screenshots_) {
-    node->AppendChild(ss.CreateNode());
-  }
-
-  return node;
-}
-
-void Profile::LoadCalorieDataFromNode(const XNode* calorie_data) {
-  CHECKPOINT_M("Loading the node containing calorie data.");
-
-  ASSERT(calorie_data->GetName() == "CalorieData");
-  FOREACH_CONST_Child(calorie_data, p_calories_burned) {
-    if (p_calories_burned->GetName() != "CaloriesBurned") {
-      WARN_AND_CONTINUE_M(p_calories_burned->GetName());
+    if (!ss.LoadFromXml(reader)) {
+      return false;
     }
 
-    std::string s_date;
-    if (!p_calories_burned->GetAttrValue("Date", s_date)) {
+    screenshots_.push_back(std::move(ss));
+  }
+
+  return !reader.HasError();
+}
+
+void Profile::WriteScreenshotData(XmlWriter& writer) const {
+  CHECKPOINT_M("Getting the node containing screenshot data.");
+
+  writer.BeginElement("ScreenshotData");
+
+  for (const Screenshot& ss : screenshots_) {
+    ss.WriteToXml(writer);
+  }
+
+  writer.EndElement();
+}
+
+bool Profile::LoadCalorieData(XmlReader& reader) {
+  CHECKPOINT_M("Loading the node containing calorie data.");
+
+  ASSERT(reader.Name() == "CalorieData");
+
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
+  }
+
+  while (reader.NextChild()) {
+    if (reader.Name() != "CaloriesBurned") {
+      WARN_AND_CONTINUE_M(std::string(reader.Name()));
+    }
+
+    std::string date_str;
+    bool has_date = false;
+    if (!ReadSingleAttr(reader, "Date", date_str, has_date)) {
+      return false;
+    }
+    if (!has_date) {
       WARN_AND_CONTINUE;
     }
     DateTime date;
-    if (!date.FromString(s_date)) {
-      WARN_AND_CONTINUE_M(s_date);
+    if (!date.FromString(date_str)) {
+      WARN_AND_CONTINUE_M(date_str);
     }
 
     float f_calories_burned = 0;
-
-    p_calories_burned->GetTextValue(f_calories_burned);
+    if (!reader.ReadFloat(f_calories_burned)) {
+      return false;
+    }
 
     map_day_to_calories_burned_[date].cals_ = f_calories_burned;
   }
+
+  return !reader.HasError();
 }
 
-XNode* Profile::SaveCalorieDataCreateNode() const {
+void Profile::WriteCalorieData(XmlWriter& writer) const {
   CHECKPOINT_M("Getting the node containing calorie data.");
 
-  const Profile* profile = this;
-  ASSERT(profile != nullptr);
-
-  XNode* node = new XNode("CalorieData");
+  writer.BeginElement("CalorieData");
 
   for (const std::pair<const DateTime, Calories>& i :
        map_day_to_calories_burned_) {
-    XNode* calories_burned =
-        node->AppendChild("CaloriesBurned", i.second.cals_);
-
-    calories_burned->AppendAttr("Date", i.first.GetString());
+    writer.BeginElement("CaloriesBurned");
+    writer.Attr("Date", i.first.GetString());
+    writer.Text(i.second.cals_);
+    writer.EndElement();
   }
 
-  return node;
+  writer.EndElement();
 }
 
 float Profile::GetCaloriesBurnedForDay(DateTime day) const {
@@ -2470,78 +2705,6 @@ float Profile::GetCaloriesBurnedForDay(DateTime day) const {
   }
 }
 
-/*
-static void SaveRecentScore( XNode* xml )
-{
-        std::string sDate = DateTime::GetNowDate().GetString();
-        sDate.Replace(":","-");
-
-        std::string sFileNameNoExtension =
-Profile::MakeUniqueFileNameNoExtension(UPLOAD_SUBDIR, sDate ); std::string fn =
-UPLOAD_SUBDIR + sFileNameNoExtension + ".xml";
-
-        std::string sStatsXmlSigFile = fn+SIGNATURE_APPEND;
-        CryptManager::SignFileToFile(fn, sStatsXmlSigFile);
-}
-
-XNode* Profile::HighScoreForASongAndSteps::CreateNode() const
-{
-        XNode* pNode = new XNode( "HighScoreForASongAndSteps" );
-
-        pNode->AppendChild( songID.CreateNode() );
-        pNode->AppendChild( stepsID.CreateNode() );
-        pNode->AppendChild( hs.CreateNode() );
-
-        return pNode;
-}
-
-void Profile::SaveStepsRecentScore( const Song* pSong, const Steps* pSteps,
-HighScore hs )
-{
-        ASSERT( pSong );
-        ASSERT( pSteps );
-        HighScoreForASongAndSteps h;
-        h.songID.FromSong( pSong );
-        ASSERT( h.songID.IsValid() );
-        h.stepsID.FromSteps( pSteps );
-        ASSERT( h.stepsID.IsValid() );
-        h.hs = hs;
-
-        std::unique_ptr<XNode> xml( new XNode("Stats") );
-        xml->AppendChild( "MachineGuid",
-PROFILEMAN->GetMachineProfile()->m_sGuid ); XNode *recent = xml->AppendChild(
-new XNode("RecentSongScores") ); recent->AppendChild( h.CreateNode() );
-
-        SaveRecentScore( xml.get() );
-}
-
-
-XNode* Profile::HighScoreForACourseAndTrail::CreateNode() const
-{
-        XNode* pNode = new XNode( "HighScoreForACourseAndTrail" );
-
-        pNode->AppendChild( courseID.CreateNode() );
-        pNode->AppendChild( trailID.CreateNode() );
-        pNode->AppendChild( hs.CreateNode() );
-
-        return pNode;
-}
-
-void Profile::SaveCourseRecentScore( const Course* pCourse, const Trail* pTrail,
-HighScore hs )
-{
-        HighScoreForACourseAndTrail h;
-        h.courseID.FromCourse( pCourse );
-        h.trailID.FromTrail( pTrail );
-        h.hs = hs;
-
-        std::unique_ptr<XNode> xml( new XNode("Stats") );
-        xml->AppendChild( "MachineGuid",
-PROFILEMAN->GetMachineProfile()->m_sGuid ); XNode *recent = xml->AppendChild(
-new XNode("RecentCourseScores") ); recent->AppendChild( h.CreateNode() );
-        SaveRecentScore( xml.get() );
-}
-*/
 const Profile::HighScoresForASong* Profile::GetHighScoresForASong(
     const SongID& song_id) const {
   std::map<SongID, HighScoresForASong>::const_iterator it;
@@ -2567,48 +2730,49 @@ bool Profile::IsMachine() const {
   return this == PROFILEMAN->GetMachineProfile();
 }
 
-XNode* Profile::SaveCoinDataCreateNode() const {
+void Profile::WriteCoinData(XmlWriter& writer) const {
   CHECKPOINT_M("Getting the node containing coin data.");
 
-  const Profile* profile = this;
-  ASSERT(profile != nullptr);
-
-  XNode* node = new XNode("CoinData");
+  writer.BeginElement("CoinData");
 
   {
     int coins[NUM_LAST_DAYS];
     BOOKKEEPER->GetCoinsLastDays(coins);
-    XNode* p = node->AppendChild("LastDays");
+    writer.BeginElement("LastDays");
     for (int i = 0; i < NUM_LAST_DAYS; i++) {
-      p->AppendChild(LastDayToString(i), coins[i]);
+      writer.Element(LastDayToString(i), coins[i]);
     }
+    writer.EndElement();
   }
   {
     int coins[NUM_LAST_WEEKS];
     BOOKKEEPER->GetCoinsLastWeeks(coins);
-    XNode* p = node->AppendChild("LastWeeks");
+    writer.BeginElement("LastWeeks");
     for (int i = 0; i < NUM_LAST_WEEKS; i++) {
-      p->AppendChild(LastWeekToString(i), coins[i]);
+      writer.Element(LastWeekToString(i), coins[i]);
     }
+    writer.EndElement();
   }
   {
     int coins[DAYS_IN_WEEK];
     BOOKKEEPER->GetCoinsByDayOfWeek(coins);
-    XNode* p = node->AppendChild("DayOfWeek");
+    writer.BeginElement("DayOfWeek");
     for (int i = 0; i < DAYS_IN_WEEK; i++) {
-      p->AppendChild(DayOfWeekToString(i), coins[i]);
+      writer.Element(DayOfWeekToString(i), coins[i]);
     }
+    writer.EndElement();
   }
   {
     int coins[HOURS_IN_DAY];
     BOOKKEEPER->GetCoinsByHour(coins);
-    XNode* p = node->AppendChild("Hour");
+    writer.BeginElement("Hour");
     for (int i = 0; i < HOURS_IN_DAY; i++) {
-      p->AppendChild(HourInDayToString(i), coins[i]);
+      writer.Element(HourInDayToString(i), coins[i]);
     }
+    writer.EndElement();
   }
 
-  return node;
+  writer.EndElement();
 }
 
 void Profile::MoveBackupToDir(std::string from_dir, std::string to_dir) {

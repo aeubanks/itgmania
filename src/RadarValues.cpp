@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "EnumHelper.h"
@@ -9,6 +10,7 @@
 #include "RageUtil.h"
 #include "ThemeMetric.h"
 #include "XmlFile.h"
+#include "XmlStream.h"
 #include "global.h"
 
 ThemeMetric<bool> RadarValues::WRITE_SIMPLE_VALIES(
@@ -46,14 +48,50 @@ XNode* RadarValues::CreateNode(
   return node;
 }
 
-void RadarValues::LoadFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "RadarValues");
+void RadarValues::WriteToXml(
+    XmlWriter& writer, bool include_simple_values,
+    bool include_complex_values) const {
+  writer.BeginElement("RadarValues");
+
+  // TRICKY: Don't print a remainder for the integer values.
+  FOREACH_ENUM(RadarCategory, rc) {
+    if (rc >= RadarCategory_TapsAndHolds) {
+      if (include_simple_values) {
+        writer.Element(
+            RadarCategoryToString(rc), static_cast<int>((*this)[rc]));
+      }
+    } else {
+      if (include_complex_values) {
+        writer.Element(RadarCategoryToString(rc), (*this)[rc]);
+      }
+    }
+  }
+
+  writer.EndElement();
+}
+
+bool RadarValues::LoadFromXml(XmlReader& reader) {
+  ASSERT(reader.Name() == "RadarValues");
 
   Zero();
 
-  FOREACH_ENUM(RadarCategory, rc) {
-    node->GetChildValue(RadarCategoryToString(rc), (*this)[rc]);
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
   }
+
+  while (reader.NextChild()) {
+    std::string_view name = reader.Name();
+    FOREACH_ENUM(RadarCategory, rc) {
+      if (name == RadarCategoryToString(rc)) {
+        if (!reader.ReadFloat((*this)[rc])) {
+          return false;
+        }
+        break;
+      }
+    }
+  }
+
+  return !reader.HasError();
 }
 
 void RadarValues::FromString(std::string radar_values) {

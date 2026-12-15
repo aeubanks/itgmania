@@ -1,8 +1,11 @@
 #include "DateTime.h"
 
+#include <charconv>
 #include <cstdio>
 #include <ctime>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 #include "EnumHelper.h"
 #include "LuaManager.h"
@@ -112,35 +115,99 @@ void DateTime::StripTime() {
   tm_sec_ = 0;
 }
 
-// Common SQL/XML format: "YYYY-MM-DD HH:MM:SS"
-std::string DateTime::GetString() const {
-  std::string s =
-      ssprintf("%d-%02d-%02d", tm_year_ + 1900, tm_mon_ + 1, tm_mday_);
+namespace {
 
-  if (tm_hour_ != 0 || tm_min_ != 0 || tm_sec_ != 0) {
-    s += ssprintf(" %02d:%02d:%02d", tm_hour_, tm_min_, tm_sec_);
-  }
-
-  return s;
+char* AppendInt(char* p, char* end, int value) {
+  auto result = std::to_chars(p, end, value);
+  return result.ptr;
 }
 
-bool DateTime::FromString(const std::string date_time) {
-  Init();
+char* AppendTwoDigits(char* p, char* end, int value) {
+  if (value >= 0 && value < 100) {
+    *p++ = static_cast<char>('0' + value / 10);
+    *p++ = static_cast<char>('0' + value % 10);
+    return p;
+  }
+  return AppendInt(p, end, value);
+}
 
-  int ret;
+void SkipAsciiSpace(const char*& p, const char* end) {
+  while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' ||
+                     *p == '\v' || *p == '\f')) {
+    ++p;
+  }
+}
 
-  ret = sscanf(
-      date_time.c_str(), "%d-%d-%d %d:%d:%d", &tm_year_, &tm_mon_, &tm_mday_,
-      &tm_hour_, &tm_min_, &tm_sec_);
-  if (ret != 6) {
-    ret = sscanf(date_time.c_str(), "%d-%d-%d", &tm_year_, &tm_mon_, &tm_mday_);
-    if (ret != 3) {
-      return false;
-    }
+bool ParseSignedInt(const char*& p, const char* end, int& out) {
+  SkipAsciiSpace(p, end);
+  if (p + 1 < end && *p == '+' && p[1] >= '0' && p[1] <= '9') {
+    ++p;
+  }
+  auto result = std::from_chars(p, end, out);
+  if (result.ec != std::errc() || result.ptr == p) {
+    return false;
+  }
+  p = result.ptr;
+  return true;
+}
+
+}  // namespace
+
+// Common SQL/XML format: "YYYY-MM-DD HH:MM:SS"
+std::string DateTime::GetString() const {
+  char buf[64];
+  char* p = buf;
+  char* end = buf + sizeof(buf);
+
+  p = AppendInt(p, end, tm_year_ + 1900);
+  *p++ = '-';
+  p = AppendTwoDigits(p, end, tm_mon_ + 1);
+  *p++ = '-';
+  p = AppendTwoDigits(p, end, tm_mday_);
+
+  if (tm_hour_ != 0 || tm_min_ != 0 || tm_sec_ != 0) {
+    *p++ = ' ';
+    p = AppendTwoDigits(p, end, tm_hour_);
+    *p++ = ':';
+    p = AppendTwoDigits(p, end, tm_min_);
+    *p++ = ':';
+    p = AppendTwoDigits(p, end, tm_sec_);
   }
 
-  tm_year_ -= 1900;
-  tm_mon_ -= 1;
+  return std::string(buf, static_cast<size_t>(p - buf));
+}
+
+bool DateTime::FromString(std::string_view date_time) {
+  Init();
+
+  const char* p = date_time.data();
+  const char* end = p + date_time.size();
+
+  int year = 0;
+  int mon = 0;
+  int mday = 0;
+  if (!ParseSignedInt(p, end, year) || p >= end || *p++ != '-' ||
+      !ParseSignedInt(p, end, mon) || p >= end || *p++ != '-' ||
+      !ParseSignedInt(p, end, mday)) {
+    return false;
+  }
+
+  tm_year_ = year - 1900;
+  tm_mon_ = mon - 1;
+  tm_mday_ = mday;
+
+  int hour = 0;
+  int min = 0;
+  int sec = 0;
+  const char* time_p = p;
+  if (ParseSignedInt(time_p, end, hour) && time_p < end && *time_p++ == ':' &&
+      ParseSignedInt(time_p, end, min) && time_p < end && *time_p++ == ':' &&
+      ParseSignedInt(time_p, end, sec)) {
+    tm_hour_ = hour;
+    tm_min_ = min;
+    tm_sec_ = sec;
+  }
+
   return true;
 }
 

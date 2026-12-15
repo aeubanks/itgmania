@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "EnumHelper.h"
@@ -16,8 +17,67 @@
 #include "RageUtil.h"
 #include "RageUtil_AutoPtr.h"
 #include "ThemeMetric.h"
-#include "XmlFile.h"
+#include "XmlStream.h"
 #include "global.h"
+
+namespace {
+
+template <typename EnumT, typename ToStringFn>
+void WriteNoteScores(
+    XmlWriter& writer, std::string_view tag, const int* scores, EnumT count,
+    EnumT skip, ToStringFn to_string) {
+  writer.BeginElement(tag);
+  for (int i = 0; i < static_cast<int>(count); ++i) {
+    EnumT e = static_cast<EnumT>(i);
+    if (e != skip) {  // HACK: don't save meaningless "none" count
+      writer.Element(to_string(e), scores[i]);
+    }
+  }
+  writer.EndElement();
+}
+
+template <typename EnumT, typename ToStringFn>
+bool LoadNoteScores(
+    XmlReader& reader, int* scores, EnumT count, ToStringFn to_string) {
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
+  }
+  while (reader.NextChild()) {
+    std::string_view name = reader.Name();
+    for (int i = 0; i < static_cast<int>(count); ++i) {
+      if (name == to_string(static_cast<EnumT>(i))) {
+        if (!reader.ReadInt(scores[i])) {
+          return false;
+        }
+        break;
+      }
+    }
+  }
+  return !reader.HasError();
+}
+
+void WriteTapNoteScores(XmlWriter& writer, const int* scores) {
+  WriteNoteScores(
+      writer, "TapNoteScores", scores, NUM_TapNoteScore, TNS_None,
+      TapNoteScoreToString);
+}
+
+void WriteHoldNoteScores(XmlWriter& writer, const int* scores) {
+  WriteNoteScores(
+      writer, "HoldNoteScores", scores, NUM_HoldNoteScore, HNS_None,
+      HoldNoteScoreToString);
+}
+
+bool LoadTapNoteScores(XmlReader& reader, int* scores) {
+  return LoadNoteScores(reader, scores, NUM_TapNoteScore, TapNoteScoreToString);
+}
+
+bool LoadHoldNoteScores(XmlReader& reader, int* scores) {
+  return LoadNoteScores(
+      reader, scores, NUM_HoldNoteScore, HoldNoteScoreToString);
+}
+
+}  // namespace
 
 ThemeMetric<std::string> EMPTY_NAME("HighScore", "EmptyName");
 
@@ -53,8 +113,8 @@ struct HighScoreImpl {
   std::vector<std::array<int, NUM_HoldNoteScore>> player_hold_note_scores_;
 
   HighScoreImpl();
-  XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteFieldsToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
 
   bool operator==(const HighScoreImpl& other) const;
   bool operator!=(const HighScoreImpl& other) const {
@@ -142,6 +202,7 @@ HighScoreImpl::HighScoreImpl() {
   ZERO(hold_note_scores_);
   radar_values_.MakeUnknown();
   life_remaining_seconds_ = 0;
+  disqualified_ = false;
   is_routine_ = false;
 
   player_names_ = std::vector<std::string>(NUM_PLAYERS, "");
@@ -165,158 +226,223 @@ HighScoreImpl::HighScoreImpl() {
   }
 }
 
-XNode* HighScoreImpl::CreateNode() const {
-  XNode* node = new XNode("HighScore");
+void HighScoreImpl::WriteFieldsToXml(XmlWriter& writer) const {
   const bool write_simple_values = RadarValues::WRITE_SIMPLE_VALIES;
   const bool write_complex_values = RadarValues::WRITE_COMPLEX_VALIES;
 
   // TRICKY:  Don't write "name to fill in" markers.
-  node->AppendChild("Name", IsRankingToFillIn(name_) ? std::string("") : name_);
-  node->AppendChild("Grade", GradeToString(grade_));
-  node->AppendChild("Score", score_);
-  node->AppendChild("PercentDP", percent_dp_);
-  node->AppendChild("SurviveSeconds", survive_seconds_);
-  node->AppendChild("MaxCombo", max_combo_);
-  node->AppendChild("StageAward", StageAwardToString(stage_award_));
-  node->AppendChild(
-      "PeakComboAward", PeakComboAwardToString(peak_combo_award_));
-  node->AppendChild("Modifiers", modifiers_);
-  node->AppendChild("DateTime", date_time_.GetString());
-  node->AppendChild("PlayerGuid", player_guid_);
-  node->AppendChild("MachineGuid", machine_guid_);
-  node->AppendChild("ProductID", product_id_);
-  XNode* tap_note_scores = node->AppendChild("TapNoteScores");
-  FOREACH_ENUM(TapNoteScore, tns)
-  if (tns != TNS_None) {  // HACK: don't save meaningless "none" count
-    tap_note_scores->AppendChild(
-        TapNoteScoreToString(tns), tap_note_scores_[tns]);
-  }
-  XNode* hold_note_scores = node->AppendChild("HoldNoteScores");
-  FOREACH_ENUM(HoldNoteScore, hns)
-  if (hns != HNS_None) {  // HACK: don't save meaningless "none" count
-    hold_note_scores->AppendChild(
-        HoldNoteScoreToString(hns), hold_note_scores_[hns]);
-  }
-  node->AppendChild(
-      radar_values_.CreateNode(write_simple_values, write_complex_values));
-  node->AppendChild("LifeRemainingSeconds", life_remaining_seconds_);
-  node->AppendChild("Disqualified", disqualified_);
+  writer.Element(
+      "Name", IsRankingToFillIn(name_) ? std::string_view("")
+                                       : std::string_view(name_));
+  writer.Element("Grade", GradeToString(grade_));
+  writer.Element("Score", score_);
+  writer.Element("PercentDP", percent_dp_);
+  writer.Element("SurviveSeconds", survive_seconds_);
+  writer.Element("MaxCombo", max_combo_);
+  writer.Element("StageAward", StageAwardToString(stage_award_));
+  writer.Element("PeakComboAward", PeakComboAwardToString(peak_combo_award_));
+  writer.Element("Modifiers", modifiers_);
+  writer.Element("DateTime", date_time_.GetString());
+  writer.Element("PlayerGuid", player_guid_);
+  writer.Element("MachineGuid", machine_guid_);
+  writer.Element("ProductID", product_id_);
+  WriteTapNoteScores(writer, tap_note_scores_);
+  WriteHoldNoteScores(writer, hold_note_scores_);
+  radar_values_.WriteToXml(writer, write_simple_values, write_complex_values);
+  writer.Element("LifeRemainingSeconds", life_remaining_seconds_);
+  writer.Element("Disqualified", disqualified_);
   if (is_routine_) {
-    XNode* routine_node = node->AppendChild("RoutineData");
+    writer.BeginElement("RoutineData");
     // Loop through each player and add their specific data to "RoutineData"
     for (size_t i = 0; i < player_names_.size(); ++i) {
-      XNode* player_node =
-          routine_node->AppendChild(PlayerNumberToString((PlayerNumber)i));
-      player_node->AppendChild("Grade", GradeToString(player_grades_[i]));
-      player_node->AppendChild("Score", player_scores_[i]);
-      player_node->AppendChild("PercentDP", player_percent_d_ps_[i]);
-      player_node->AppendChild("MaxCombo", player_max_combos_[i]);
-      player_node->AppendChild("PlayerGuid", player_guids_[i]);
+      writer.BeginElement(PlayerNumberToString((PlayerNumber)i));
+      writer.Element("Grade", GradeToString(player_grades_[i]));
+      writer.Element("Score", player_scores_[i]);
+      writer.Element("PercentDP", player_percent_d_ps_[i]);
+      writer.Element("MaxCombo", player_max_combos_[i]);
+      writer.Element("PlayerGuid", player_guids_[i]);
+      WriteTapNoteScores(writer, player_tap_note_scores_[i].data());
+      WriteHoldNoteScores(writer, player_hold_note_scores_[i].data());
+      writer.EndElement();
+    }
+    writer.EndElement();
+  }
+}
 
-      XNode* routine_tap_note_scores =
-          player_node->AppendChild("TapNoteScores");
-      FOREACH_ENUM(TapNoteScore, tns)
-      if (tns != TNS_None) {  // HACK: don't save meaningless "none" count
-        routine_tap_note_scores->AppendChild(
-            TapNoteScoreToString(tns), player_tap_note_scores_[i][tns]);
-      }
-      XNode* routine_hold_note_scores =
-          player_node->AppendChild("HoldNoteScores");
-      FOREACH_ENUM(HoldNoteScore, hns)
-      if (hns != HNS_None) {  // HACK: don't save meaningless "none" count
-        routine_hold_note_scores->AppendChild(
-            HoldNoteScoreToString(hns), player_hold_note_scores_[i][hns]);
+bool HighScoreImpl::LoadFromXml(XmlReader& reader) {
+  ASSERT(reader.Name() == "HighScore");
+  disqualified_ = false;
+  is_routine_ = false;
+
+  if (reader.EnterElement()) {
+    while (reader.NextChild()) {
+      std::string_view name = reader.Name();
+      if (name == "Name") {
+        if (!reader.ReadText(name_)) {
+          return false;
+        }
+      } else if (name == "Grade") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        grade_ = StringToGrade(sv);
+      } else if (name == "Score") {
+        if (!reader.ReadUnsigned(score_)) {
+          return false;
+        }
+      } else if (name == "PercentDP") {
+        if (!reader.ReadFloat(percent_dp_)) {
+          return false;
+        }
+      } else if (name == "SurviveSeconds") {
+        if (!reader.ReadFloat(survive_seconds_)) {
+          return false;
+        }
+      } else if (name == "MaxCombo") {
+        if (!reader.ReadUnsigned(max_combo_)) {
+          return false;
+        }
+      } else if (name == "StageAward") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        stage_award_ = sv.empty() ? StageAward_Invalid
+                                  : StringToStageAward(std::string(sv));
+      } else if (name == "PeakComboAward") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        peak_combo_award_ = sv.empty()
+                                ? PeakComboAward_Invalid
+                                : StringToPeakComboAward(std::string(sv));
+      } else if (name == "Modifiers") {
+        if (!reader.ReadText(modifiers_)) {
+          return false;
+        }
+      } else if (name == "DateTime") {
+        std::string_view sv;
+        if (!reader.ReadText(sv)) {
+          return false;
+        }
+        date_time_.FromString(sv);
+      } else if (name == "PlayerGuid") {
+        if (!reader.ReadText(player_guid_)) {
+          return false;
+        }
+      } else if (name == "MachineGuid") {
+        if (!reader.ReadText(machine_guid_)) {
+          return false;
+        }
+      } else if (name == "ProductID") {
+        if (!reader.ReadInt(product_id_)) {
+          return false;
+        }
+      } else if (name == "TapNoteScores") {
+        if (!LoadTapNoteScores(reader, tap_note_scores_)) {
+          return false;
+        }
+      } else if (name == "HoldNoteScores") {
+        if (!LoadHoldNoteScores(reader, hold_note_scores_)) {
+          return false;
+        }
+      } else if (name == "RadarValues") {
+        if (!radar_values_.LoadFromXml(reader)) {
+          return false;
+        }
+      } else if (name == "LifeRemainingSeconds") {
+        if (!reader.ReadFloat(life_remaining_seconds_)) {
+          return false;
+        }
+      } else if (name == "Disqualified") {
+        if (!reader.ReadBool(disqualified_)) {
+          return false;
+        }
+      } else if (name == "RoutineData") {
+        is_routine_ = true;
+        if (!reader.EnterElement()) {
+          if (reader.HasError()) {
+            return false;
+          }
+          continue;
+        }
+        while (reader.NextChild()) {
+          std::string_view player_name = reader.Name();
+          PlayerNumber pn = PlayerNumber_Invalid;
+          FOREACH_PlayerNumber(candidate) {
+            if (player_name == PlayerNumberToString(candidate)) {
+              pn = candidate;
+              break;
+            }
+          }
+          if (pn == PlayerNumber_Invalid) {
+            continue;
+          }
+          if (!reader.EnterElement()) {
+            if (reader.HasError()) {
+              return false;
+            }
+            continue;
+          }
+          while (reader.NextChild()) {
+            std::string_view field = reader.Name();
+            if (field == "Name") {
+              if (!reader.ReadText(player_names_[pn])) {
+                return false;
+              }
+            } else if (field == "Grade") {
+              std::string_view sv;
+              if (!reader.ReadText(sv)) {
+                return false;
+              }
+              player_grades_[pn] = StringToGrade(sv);
+            } else if (field == "Score") {
+              if (!reader.ReadUnsigned(player_scores_[pn])) {
+                return false;
+              }
+            } else if (field == "PercentDP") {
+              if (!reader.ReadFloat(player_percent_d_ps_[pn])) {
+                return false;
+              }
+            } else if (field == "MaxCombo") {
+              if (!reader.ReadUnsigned(player_max_combos_[pn])) {
+                return false;
+              }
+            } else if (field == "PlayerGuid") {
+              if (!reader.ReadText(player_guids_[pn])) {
+                return false;
+              }
+            } else if (field == "TapNoteScores") {
+              if (!LoadTapNoteScores(
+                      reader, player_tap_note_scores_[pn].data())) {
+                return false;
+              }
+            } else if (field == "HoldNoteScores") {
+              if (!LoadHoldNoteScores(
+                      reader, player_hold_note_scores_[pn].data())) {
+                return false;
+              }
+            }
+          }
+          if (reader.HasError()) {
+            return false;
+          }
+        }
+        if (reader.HasError()) {
+          return false;
+        }
       }
     }
   }
-  return node;
-}
-
-void HighScoreImpl::LoadFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "HighScore");
-
-  std::string s;
-
-  node->GetChildValue("Name", name_);
-  node->GetChildValue("Grade", s);
-  grade_ = StringToGrade(s);
-  node->GetChildValue("Score", score_);
-  node->GetChildValue("PercentDP", percent_dp_);
-  node->GetChildValue("SurviveSeconds", survive_seconds_);
-  node->GetChildValue("MaxCombo", max_combo_);
-  node->GetChildValue("StageAward", s);
-  stage_award_ = StringToStageAward(s);
-  node->GetChildValue("PeakComboAward", s);
-  peak_combo_award_ = StringToPeakComboAward(s);
-  node->GetChildValue("Modifiers", modifiers_);
-  node->GetChildValue("DateTime", s);
-  date_time_.FromString(s);
-  node->GetChildValue("PlayerGuid", player_guid_);
-  node->GetChildValue("MachineGuid", machine_guid_);
-  node->GetChildValue("ProductID", product_id_);
-  const XNode* tap_note_scores = node->GetChild("TapNoteScores");
-  if (tap_note_scores) {
-    FOREACH_ENUM(TapNoteScore, tns)
-    tap_note_scores->GetChildValue(
-        TapNoteScoreToString(tns), tap_note_scores_[tns]);
+  if (reader.HasError()) {
+    return false;
   }
-  const XNode* hold_note_scores = node->GetChild("HoldNoteScores");
-  if (hold_note_scores) {
-    FOREACH_ENUM(HoldNoteScore, hns)
-    hold_note_scores->GetChildValue(
-        HoldNoteScoreToString(hns), hold_note_scores_[hns]);
-  }
-  const XNode* radar_values = node->GetChild("RadarValues");
-  if (radar_values) {
-    radar_values_.LoadFromNode(radar_values);
-  }
-  node->GetChildValue("LifeRemainingSeconds", life_remaining_seconds_);
-  node->GetChildValue("Disqualified", disqualified_);
 
   // Validate input.
   grade_ = std::clamp(grade_, Grade_Tier01, Grade_Failed);
-  const XNode* routine_node = node->GetChild("RoutineData");
-
-  if (routine_node) {
-    // Load player-specific data
-    is_routine_ = true;
-    FOREACH_PlayerNumber(pn) {
-      const XNode* player_node =
-          routine_node->GetChild(PlayerNumberToString(pn));
-      if (player_node) {
-        std::string grade_str;
-        player_node->GetChildValue("Name", player_names_[pn]);
-        player_node->GetChildValue("Grade", grade_str);
-        player_grades_[pn] = StringToGrade(grade_str);
-        player_node->GetChildValue("Score", player_scores_[pn]);
-        LOG->Trace("Loaded player score %d", player_scores_[pn]);
-        player_node->GetChildValue("PercentDP", player_percent_d_ps_[pn]);
-        LOG->Trace("Loaded player percentDP %f", player_percent_d_ps_[pn]);
-        player_node->GetChildValue("MaxCombo", player_max_combos_[pn]);
-        LOG->Trace("Loaded player maxCombo %d", player_max_combos_[pn]);
-        player_node->GetChildValue("PlayerGuid", player_guids_[pn]);
-
-        const XNode* p_tap_note_scores = player_node->GetChild("TapNoteScores");
-        if (p_tap_note_scores) {
-          FOREACH_ENUM(TapNoteScore, tns) {
-            p_tap_note_scores->GetChildValue(
-                TapNoteScoreToString(tns), player_tap_note_scores_[pn][tns]);
-          }
-        }
-
-        const XNode* p_hold_note_scores =
-            player_node->GetChild("HoldNoteScores");
-        if (p_hold_note_scores) {
-          FOREACH_ENUM(HoldNoteScore, hns) {
-            p_hold_note_scores->GetChildValue(
-                HoldNoteScoreToString(hns), player_hold_note_scores_[pn][hns]);
-          }
-        }
-      }
-    }
-  } else {
-    is_routine_ = false;
-  }
+  return true;
 }
 
 REGISTER_CLASS_TRAITS(HighScoreImpl, new HighScoreImpl(*pCopy))
@@ -467,9 +593,19 @@ bool HighScore::operator==(const HighScore& other) const {
   return *impl_ == *other.impl_;
 }
 
-XNode* HighScore::CreateNode() const { return impl_->CreateNode(); }
+void HighScore::WriteFieldsToXml(XmlWriter& writer) const {
+  impl_->WriteFieldsToXml(writer);
+}
 
-void HighScore::LoadFromNode(const XNode* node) { impl_->LoadFromNode(node); }
+void HighScore::WriteToXml(XmlWriter& writer) const {
+  writer.BeginElement("HighScore");
+  impl_->WriteFieldsToXml(writer);
+  writer.EndElement();
+}
+
+bool HighScore::LoadFromXml(XmlReader& reader) {
+  return impl_->LoadFromXml(reader);
+}
 
 std::string HighScore::GetDisplayName() const {
   if (GetName().empty()) {
@@ -527,46 +663,58 @@ const HighScore& HighScoreList::GetTopScore() const {
   }
 }
 
-XNode* HighScoreList::CreateNode() const {
-  XNode* node = new XNode("HighScoreList");
+void HighScoreList::WriteToXml(XmlWriter& writer) const {
+  writer.BeginElement("HighScoreList");
 
-  node->AppendChild("NumTimesPlayed", num_times_played_);
-  node->AppendChild("LastPlayed", last_played_.GetString());
+  writer.Element("NumTimesPlayed", num_times_played_);
+  writer.Element("LastPlayed", last_played_.GetString());
   if (high_grade_ != Grade_NoData) {
-    node->AppendChild("HighGrade", GradeToString(high_grade_));
+    writer.Element("HighGrade", GradeToString(high_grade_));
   }
 
-  for (unsigned i = 0; i < high_scores_.size(); i++) {
-    const HighScore& hs = high_scores_[i];
-    node->AppendChild(hs.CreateNode());
+  for (const HighScore& hs : high_scores_) {
+    hs.WriteToXml(writer);
   }
 
-  return node;
+  writer.EndElement();
 }
 
-void HighScoreList::LoadFromNode(const XNode* high_score_list) {
+bool HighScoreList::LoadFromXml(XmlReader& reader) {
   Init();
 
-  ASSERT(high_score_list->GetName() == "HighScoreList");
-  FOREACH_CONST_Child(high_score_list, p) {
-    const std::string& name = p->GetName();
+  ASSERT(reader.Name() == "HighScoreList");
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
+  }
+
+  while (reader.NextChild()) {
+    std::string_view name = reader.Name();
     if (name == "NumTimesPlayed") {
-      p->GetTextValue(num_times_played_);
+      if (!reader.ReadInt(num_times_played_)) {
+        return false;
+      }
     } else if (name == "LastPlayed") {
-      std::string s;
-      p->GetTextValue(s);
-      last_played_.FromString(s);
+      std::string_view sv;
+      if (!reader.ReadText(sv)) {
+        return false;
+      }
+      last_played_.FromString(sv);
     } else if (name == "HighGrade") {
-      std::string s;
-      p->GetTextValue(s);
-      high_grade_ = StringToGrade(s);
+      std::string_view sv;
+      if (!reader.ReadText(sv)) {
+        return false;
+      }
+      high_grade_ = StringToGrade(sv);
     } else if (name == "HighScore") {
-      high_scores_.resize(high_scores_.size() + 1);
-      high_scores_.back().LoadFromNode(p);
+      high_scores_.emplace_back();
+      if (!high_scores_.back().LoadFromXml(reader)) {
+        return false;
+      }
 
       high_grade_ = std::min(high_scores_.back().GetGrade(), high_grade_);
     }
   }
+  return !reader.HasError();
 }
 
 void HighScoreList::RemoveAllButOneOfEachName() {
@@ -617,26 +765,40 @@ void HighScoreList::MergeFromOtherHSL(HighScoreList& other, bool is_machine) {
   ClampSize(is_machine);
 }
 
-XNode* Screenshot::CreateNode() const {
-  XNode* node = new XNode("Screenshot");
+void Screenshot::WriteToXml(XmlWriter& writer) const {
+  writer.BeginElement("Screenshot");
 
   // TRICKY:  Don't write "name to fill in" markers.
-  node->AppendChild("FileName", file_name_);
-  node->AppendChild("MD5", md5_);
-  node->AppendChild(high_score_.CreateNode());
+  writer.Element("FileName", file_name_);
+  writer.Element("MD5", md5_);
+  high_score_.WriteToXml(writer);
 
-  return node;
+  writer.EndElement();
 }
 
-void Screenshot::LoadFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "Screenshot");
-
-  node->GetChildValue("FileName", file_name_);
-  node->GetChildValue("MD5", md5_);
-  const XNode* high_score = node->GetChild("HighScore");
-  if (high_score) {
-    high_score_.LoadFromNode(high_score);
+bool Screenshot::LoadFromXml(XmlReader& reader) {
+  ASSERT(reader.Name() == "Screenshot");
+  if (!reader.EnterElement()) {
+    return !reader.HasError();
   }
+
+  while (reader.NextChild()) {
+    std::string_view name = reader.Name();
+    if (name == "FileName") {
+      if (!reader.ReadText(file_name_)) {
+        return false;
+      }
+    } else if (name == "MD5") {
+      if (!reader.ReadText(md5_)) {
+        return false;
+      }
+    } else if (name == "HighScore") {
+      if (!high_score_.LoadFromXml(reader)) {
+        return false;
+      }
+    }
+  }
+  return !reader.HasError();
 }
 
 // lua start

@@ -11,7 +11,8 @@
 #include "RageUtil_AutoPtr.h"
 #include "global.h"
 
-class XNode;
+class XmlReader;
+class XmlWriter;
 struct RadarValues;
 struct lua_State;
 
@@ -109,8 +110,9 @@ struct HighScore {
   bool operator>=(const HighScore& other) const;
   bool operator==(const HighScore& other) const;
 
-  XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteFieldsToXml(XmlWriter& writer) const;
+  void WriteToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
 
   std::string GetDisplayName() const;
 
@@ -152,8 +154,8 @@ struct HighScoreList {
 
   void MergeFromOtherHSL(HighScoreList& other, bool is_machine);
 
-  XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
 
   std::vector<HighScore> high_scores_;
   Grade high_grade_;
@@ -175,8 +177,8 @@ struct Screenshot {
   /** @brief The actual high score in question. */
   HighScore high_score_;
 
-  XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
   bool operator<(const Screenshot& rhs) const {
     return high_score_.GetDateTime() < rhs.high_score_.GetDateTime();
   }

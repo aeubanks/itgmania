@@ -23,7 +23,8 @@
 #include "StyleUtil.h"  // for StyleID
 #include "TrailUtil.h"  // for TrailID
 
-class XNode;
+class XmlReader;
+class XmlWriter;
 struct lua_State;
 class Character;
 
@@ -378,39 +379,6 @@ class Profile {
   std::map<DateTime, Calories> map_day_to_calories_burned_;
   float GetCaloriesBurnedForDay(DateTime day) const;
 
-  /*
-          // RecentSongScores
-          struct HighScoreForASongAndSteps
-          {
-                  StepsID stepsID;
-                  SongID songID;
-                  HighScore hs;
-
-                  HighScoreForASongAndSteps() { Unset(); }
-                  void Unset() { stepsID.Unset(); songID.Unset(); hs.Unset(); }
-
-                  XNode* CreateNode() const;
-          };
-
-          void SaveStepsRecentScore( const Song* pSong, const Steps* pSteps,
-     HighScore hs );
-
-          // RecentCourseScores
-          struct HighScoreForACourseAndTrail
-          {
-                  CourseID courseID;
-                  TrailID	trailID;
-                  HighScore hs;
-
-                  HighScoreForACourseAndTrail() { Unset(); }
-                  void Unset() { courseID.Unset(); hs.Unset(); }
-
-                  XNode* CreateNode() const;
-          };
-
-          void SaveCourseRecentScore( const Course* pCourse, const Trail*
-     pTrail, HighScore hs );
-  */
   // Init'ing
   void InitAll() {
     InitEditableData();
@@ -445,27 +413,10 @@ class Profile {
   bool SaveAllToDir(std::string dir, bool sign_data) const;
 
   ProfileLoadResult LoadEditableDataFromDir(std::string dir);
-  ProfileLoadResult LoadStatsXmlFromNode(
-      const XNode* node, bool ignore_editable = true);
-  void LoadGeneralDataFromNode(const XNode* node);
-  void LoadSongScoresFromNode(const XNode* node);
-  void LoadCourseScoresFromNode(const XNode* node);
-  void LoadCategoryScoresFromNode(const XNode* node);
-  void LoadScreenshotDataFromNode(const XNode* node);
-  void LoadCalorieDataFromNode(const XNode* node);
 
   void SaveTypeToDir(std::string dir) const;
   void SaveEditableDataToDir(std::string dir) const;
   bool SaveStatsXmlToDir(std::string dir, bool sign_data) const;
-  XNode* SaveStatsXmlCreateNode() const;
-  XNode* SaveGeneralDataCreateNode() const;
-  XNode* SaveSongScoresCreateNode() const;
-  XNode* SaveCourseScoresCreateNode() const;
-  XNode* SaveCategoryScoresCreateNode() const;
-  XNode* SaveScreenshotDataCreateNode() const;
-  XNode* SaveCalorieDataCreateNode() const;
-
-  XNode* SaveCoinDataCreateNode() const;
 
   void SaveStatsWebPageToDir(std::string dir) const;
 
@@ -481,6 +432,23 @@ class Profile {
   void PushSelf(lua_State* L);
 
  private:
+  ProfileLoadResult LoadStatsXml(XmlReader& reader);
+  bool LoadGeneralData(XmlReader& reader);
+  bool LoadSongScores(XmlReader& reader);
+  bool LoadCourseScores(XmlReader& reader);
+  bool LoadCategoryScores(XmlReader& reader);
+  bool LoadScreenshotData(XmlReader& reader);
+  bool LoadCalorieData(XmlReader& reader);
+
+  void WriteStatsXml(XmlWriter& writer) const;
+  void WriteGeneralData(XmlWriter& writer) const;
+  void WriteSongScores(XmlWriter& writer) const;
+  void WriteCourseScores(XmlWriter& writer) const;
+  void WriteCategoryScores(XmlWriter& writer) const;
+  void WriteScreenshotData(XmlWriter& writer) const;
+  void WriteCalorieData(XmlWriter& writer) const;
+  void WriteCoinData(XmlWriter& writer) const;
+
   const HighScoresForASong* GetHighScoresForASong(const SongID& song_id) const;
   const HighScoresForACourse* GetHighScoresForACourse(
       const CourseID& course_id) const;

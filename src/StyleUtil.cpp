@@ -1,9 +1,11 @@
 #include "StyleUtil.h"
 
+#include <string_view>
+
 #include "Game.h"
 #include "GameManager.h"
 #include "Style.h"
-#include "XmlFile.h"
+#include "XmlStream.h"
 #include "global.h"
 
 void StyleID::FromStyle(const Style* p) {
@@ -16,24 +18,25 @@ void StyleID::FromStyle(const Style* p) {
   }
 }
 
-XNode* StyleID::CreateNode() const {
-  XNode* node = new XNode("Style");
-
-  node->AppendAttr("Game", game_);
-  node->AppendAttr("Style", style_);
-
-  return node;
+void StyleID::WriteAttrsToXml(XmlWriter& writer) const {
+  writer.Attr("Game", game_);
+  writer.Attr("Style", style_);
 }
 
-void StyleID::LoadFromNode(const XNode* node) {
+bool StyleID::LoadFromXml(XmlReader& reader) {
   Unset();
-  ASSERT(node->GetName() == "Style");
+  ASSERT(reader.Name() == "Style");
 
-  game_ = "";
-  node->GetAttrValue("Game", game_);
-
-  style_ = "";
-  node->GetAttrValue("Style", style_);
+  std::string_view attr_name;
+  std::string_view attr_val;
+  while (reader.NextAttribute(attr_name, attr_val)) {
+    if (attr_name == "Game") {
+      game_.assign(attr_val.data(), attr_val.size());
+    } else if (attr_name == "Style") {
+      style_.assign(attr_val.data(), attr_val.size());
+    }
+  }
+  return !reader.HasError();
 }
 
 bool StyleID::IsValid() const { return !game_.empty() && !style_.empty(); }

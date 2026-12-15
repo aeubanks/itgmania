@@ -5,7 +5,8 @@
 
 class Style;
 class Song;
-class XNode;
+class XmlReader;
+class XmlWriter;
 
 class StyleID {
   std::string game_;
@@ -17,8 +18,8 @@ class StyleID {
   void FromStyle(const Style* p);
   bool operator<(const StyleID& rhs) const;
 
-  XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteAttrsToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
   bool IsValid() const;
 };
 

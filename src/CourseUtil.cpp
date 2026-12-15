@@ -4,6 +4,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Course.h"
@@ -26,7 +27,7 @@
 #include "StdString.h"
 #include "Style.h"
 #include "ThemeManager.h"
-#include "XmlFile.h"
+#include "XmlStream.h"
 #include "arch/Dialog/Dialog.h"
 #include "global.h"
 
@@ -570,26 +571,41 @@ Course* CourseID::ToCourse() const {
   return course;
 }
 
-XNode* CourseID::CreateNode() const {
-  XNode* node = new XNode("Course");
-  ;
-
+void CourseID::WriteAttrsToXml(XmlWriter& writer) const {
   if (!path_.empty()) {
-    node->AppendAttr("Path", path_);
+    writer.Attr("Path", path_);
   }
   if (!full_title_.empty()) {
-    node->AppendAttr("FullTitle", full_title_);
+    writer.Attr("FullTitle", full_title_);
   }
-
-  return node;
 }
 
-void CourseID::LoadFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "Course");
-  full_title_ = std::string();
-  path_ = std::string();
-  if (!node->GetAttrValue("Path", path_)) {
-    node->GetAttrValue("FullTitle", full_title_);
+void CourseID::WriteToXml(XmlWriter& writer) const {
+  writer.BeginElement("Course");
+  WriteAttrsToXml(writer);
+  writer.EndElement();
+}
+
+bool CourseID::LoadFromXml(XmlReader& reader) {
+  ASSERT(reader.Name() == "Course");
+  full_title_.clear();
+  path_.clear();
+  bool has_path = false;
+  std::string_view attr_name;
+  std::string_view attr_val;
+  while (reader.NextAttribute(attr_name, attr_val)) {
+    if (attr_name == "Path") {
+      path_.assign(attr_val.data(), attr_val.size());
+      has_path = true;
+    } else if (attr_name == "FullTitle") {
+      full_title_.assign(attr_val.data(), attr_val.size());
+    }
+  }
+  if (reader.HasError()) {
+    return false;
+  }
+  if (has_path) {
+    full_title_.clear();
   }
 
   // HACK for backwards compatibility: /AdditionalCourses has been merged into
@@ -597,6 +613,7 @@ void CourseID::LoadFromNode(const XNode* node) {
   if (Left(path_, 18) == "AdditionalCourses/") {
     path_.replace(0, 18, "Courses/");
   }
+  return true;
 }
 
 bool CourseID::IsValid() const {

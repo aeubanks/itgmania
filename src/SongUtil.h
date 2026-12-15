@@ -14,6 +14,8 @@ class Song;
 class Steps;
 class Profile;
 class XNode;
+class XmlReader;
+class XmlWriter;
 
 void AppendOctal(int n, int digits, std::string& out);
 
@@ -232,7 +234,9 @@ class SongID {
   bool operator==(const SongID& other) const { return dir_ == other.dir_; }
 
   XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteAttrsToXml(XmlWriter& writer) const;
+  void WriteToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
   void FromString(std::string dir) { dir_ = dir; }
   std::string ToString() const;
   bool IsValid() const;

@@ -11,6 +11,8 @@ class Steps;
 class Song;
 class Profile;
 class XNode;
+class XmlReader;
+class XmlWriter;
 class SongCriteria;
 
 /** @brief the criteria for finding certain Steps. */
@@ -208,7 +210,9 @@ class StepsID {
   bool MatchesStepsType(StepsType s) const { return st_ == s; }
 
   XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteAttrsToXml(XmlWriter& writer) const;
+  void WriteToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
   std::string ToString() const;
   bool IsValid() const;
 

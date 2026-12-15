@@ -25,6 +25,7 @@
 #include "PrefsManager.h"
 #include "Profile.h"
 #include "ProfileManager.h"
+#include "RageFile.h"
 #include "RageFileDriverMemory.h"
 #include "RageLog.h"
 #include "Song.h"
@@ -35,6 +36,7 @@
 #include "TrailUtil.h"
 #include "XmlFile.h"
 #include "XmlFileUtil.h"
+#include "XmlStream.h"
 #include "global.h"
 
 StatsManager* STATSMAN =
@@ -42,8 +44,9 @@ StatsManager* STATSMAN =
 
 void AddPlayerStatsToProfile(
     Profile* profile, const StageStats& ss, PlayerNumber pn);
-XNode* MakeRecentScoreNode(
-    const StageStats& ss, Trail* trail, const PlayerStageStats& pss);
+static void WriteRecentScoreToXml(
+    XmlWriter& writer, const StageStats& ss, Trail* trail,
+    const PlayerStageStats& pss);
 Preference<bool> g_PadmissEnabled("MemoryCardPadmissEnabled", false);
 
 StatsManager::StatsManager() {
@@ -153,39 +156,38 @@ void AddPlayerStatsToProfile(
   }
 }
 
-XNode* MakeRecentScoreNode(
-    const StageStats& ss, Trail* trail, const PlayerStageStats& pss) {
-  XNode* node = nullptr;
+static void WriteRecentScoreToXml(
+    XmlWriter& writer, const StageStats& ss, Trail* trail,
+    const PlayerStageStats& pss) {
   if (GAMESTATE->IsCourseMode()) {
-    node = new XNode("HighScoreForACourseAndTrail");
+    writer.BeginElement("HighScoreForACourseAndTrail");
 
     CourseID course_id;
     course_id.FromCourse(GAMESTATE->cur_course_);
-    node->AppendChild(course_id.CreateNode());
+    course_id.WriteToXml(writer);
 
     TrailID trail_id;
     trail_id.FromTrail(trail);
-    node->AppendChild(trail_id.CreateNode());
-
+    trail_id.WriteToXml(writer);
   } else {
-    node = new XNode("HighScoreForASongAndSteps");
+    writer.BeginElement("HighScoreForASongAndSteps");
 
     SongID song_id;
     song_id.FromSong(ss.possible_songs_[0]);
-    node->AppendChild(song_id.CreateNode());
+    song_id.WriteToXml(writer);
 
     StepsID steps_id;
     steps_id.FromSteps(pss.possible_steps_[0]);
-    node->AppendChild(steps_id.CreateNode());
+    steps_id.WriteToXml(writer);
   }
 
-  XNode* high_score = pss.high_score_.CreateNode();
-  high_score->AppendChild("StageGuid", GAMESTATE->stage_guid_);
-  high_score->AppendChild("Guid", CryptManager::GenerateRandomUUID());
+  writer.BeginElement("HighScore");
+  pss.high_score_.WriteFieldsToXml(writer);
+  writer.Element("StageGuid", GAMESTATE->stage_guid_);
+  writer.Element("Guid", CryptManager::GenerateRandomUUID());
+  writer.EndElement();
 
-  node->AppendChild(high_score);
-
-  return node;
+  writer.EndElement();
 }
 
 void StatsManager::CommitStatsToProfiles(const StageStats* ss) {
@@ -248,24 +250,6 @@ void StatsManager::CommitStatsToProfiles(const StageStats* ss) {
 
 void StatsManager::SaveUploadFile(const StageStats* ss) {
   // Save recent scores
-  std::unique_ptr<XNode> xml(new XNode("Stats"));
-  xml->AppendChild("MachineGuid", PROFILEMAN->GetMachineProfile()->guid_);
-
-  XNode* recent = nullptr;
-  if (GAMESTATE->IsCourseMode()) {
-    recent = xml->AppendChild(new XNode("RecentCourseScores"));
-  } else {
-    recent = xml->AppendChild(new XNode("RecentSongScores"));
-  }
-
-  FOREACH_HumanPlayer(p) {
-    if (ss->player_[p].high_score_.IsEmpty()) {
-      continue;
-    }
-    recent->AppendChild(
-        MakeRecentScoreNode(*ss, GAMESTATE->cur_trail_[p], ss->player_[p]));
-  }
-
   std::string date = DateTime::GetNowDate().GetString();
   Replace(date, ":", "-");
 
@@ -274,7 +258,35 @@ void StatsManager::SaveUploadFile(const StageStats* ss) {
       Profile::MakeUniqueFileNameNoExtension(kUploadDir, date + " ");
   std::string fn = kUploadDir + file_name_no_extension + ".xml";
 
-  bool saved = XmlFileUtil::SaveToFile(xml.get(), fn, "", false);
+  bool saved = false;
+  {
+    RageFile f;
+    if (!f.Open(fn, RageFile::WRITE)) {
+      LuaHelpers::ReportScriptErrorFmt(
+          "Couldn't open %s for writing: %s", fn.c_str(), f.GetError().c_str());
+    } else {
+      XmlWriter writer(f, /*write_tabs=*/false);
+      writer.WriteHeader();
+      writer.BeginElement("Stats");
+      writer.Element("MachineGuid", PROFILEMAN->GetMachineProfile()->guid_);
+
+      writer.BeginElement(
+          GAMESTATE->IsCourseMode() ? "RecentCourseScores"
+                                    : "RecentSongScores");
+      FOREACH_HumanPlayer(p) {
+        if (ss->player_[p].high_score_.IsEmpty()) {
+          continue;
+        }
+        WriteRecentScoreToXml(
+            writer, *ss, GAMESTATE->cur_trail_[p], ss->player_[p]);
+      }
+      writer.EndElement();
+
+      writer.EndElement();
+      writer.WriteNewline();
+      saved = writer.Flush();
+    }
+  }
 
   if (saved) {
     std::string stats_xml_sig_file = fn + SIGNATURE_APPEND;

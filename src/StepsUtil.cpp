@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Difficulty.h"
@@ -20,6 +21,7 @@
 #include "Steps.h"
 #include "UnlockManager.h"
 #include "XmlFile.h"
+#include "XmlStream.h"
 #include "global.h"
 
 bool StepsCriteria::Matches(const Song* song, const Steps* steps) const {
@@ -273,24 +275,50 @@ XNode* StepsID::CreateNode() const {
   return node;
 }
 
-void StepsID::LoadFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "Steps");
-
-  std::string temp;
-
-  node->GetAttrValue("StepsType", temp);
-  st_ = GAMEMAN->StringToStepsType(temp);
-
-  node->GetAttrValue("Difficulty", temp);
-  dc_ = StringToDifficulty(temp);
-
+void StepsID::WriteAttrsToXml(XmlWriter& writer) const {
+  writer.Attr("StepsType", GAMEMAN->GetStepsTypeInfo(st_).name_);
+  writer.Attr("Difficulty", DifficultyToString(dc_));
   if (dc_ == Difficulty_Edit) {
-    node->GetAttrValue("Description", description_);
-    node->GetAttrValue("Hash", hash_);
-  } else {
-    description_ = "";
+    writer.Attr("Description", description_);
+    writer.Attr("Hash", hash_);
+  }
+}
+
+void StepsID::WriteToXml(XmlWriter& writer) const {
+  writer.BeginElement("Steps");
+  WriteAttrsToXml(writer);
+  writer.EndElement();
+}
+
+bool StepsID::LoadFromXml(XmlReader& reader) {
+  ASSERT(reader.Name() == "Steps");
+  st_ = StepsType_Invalid;
+  dc_ = Difficulty_Invalid;
+  description_.clear();
+  hash_ = 0;
+
+  std::string_view attr_name;
+  std::string_view attr_val;
+  while (reader.NextAttribute(attr_name, attr_val)) {
+    if (attr_name == "StepsType") {
+      st_ = GAMEMAN->StringToStepsType(std::string(attr_val));
+    } else if (attr_name == "Difficulty") {
+      dc_ = StringToDifficulty(std::string(attr_val));
+    } else if (attr_name == "Description") {
+      description_.assign(attr_val.data(), attr_val.size());
+    } else if (attr_name == "Hash") {
+      hash_ = XmlReader::ParseUnsigned(attr_val);
+    }
+  }
+  if (reader.HasError()) {
+    return false;
+  }
+
+  if (dc_ != Difficulty_Edit) {
+    description_.clear();
     hash_ = 0;
   }
+  return true;
 }
 
 std::string StepsID::ToString() const {

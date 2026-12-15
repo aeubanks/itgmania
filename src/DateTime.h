@@ -3,6 +3,7 @@
 
 #include <ctime>
 #include <string>
+#include <string_view>
 
 #include "EnumHelper.h"
 
@@ -124,9 +125,9 @@ struct DateTime {
   /**
    * @brief Attempt to turn a string into a DateTime.
    *
-   * @param sDateTime the string to attempt to convert.
+   * @param date_time the string to attempt to convert.
    * @return true if the conversion worked, or false otherwise. */
-  bool FromString(const std::string date_time);
+  bool FromString(std::string_view date_time);
 };
 
 #endif

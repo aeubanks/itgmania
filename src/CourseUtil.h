@@ -9,7 +9,8 @@
 
 class Course;
 class Profile;
-class XNode;
+class XmlReader;
+class XmlWriter;
 class CourseEntry;
 class Song;
 
@@ -92,8 +93,9 @@ class CourseID {
     return full_title_ < other.full_title_;
   }
 
-  XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteAttrsToXml(XmlWriter& writer) const;
+  void WriteToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
   void FromPath(std::string path) { path_ = path; }
   bool IsValid() const;
 

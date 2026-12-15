@@ -11,6 +11,8 @@
 #define RADAR_VAL_UNKNOWN -1
 
 class XNode;
+class XmlReader;
+class XmlWriter;
 struct lua_State;
 /** @brief Cached song statistics. */
 struct RadarValues {
@@ -58,7 +60,10 @@ struct RadarValues {
 
   XNode* CreateNode(
       bool include_simple_values, bool include_complex_values) const;
-  void LoadFromNode(const XNode* node);
+  void WriteToXml(
+      XmlWriter& writer, bool include_simple_values,
+      bool include_complex_values) const;
+  bool LoadFromXml(XmlReader& reader);
 
   void FromString(std::string values);
 

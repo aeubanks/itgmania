@@ -2,6 +2,7 @@
 
 #include <numeric>
 #include <string>
+#include <string_view>
 
 #include "Course.h"
 #include "Difficulty.h"
@@ -11,7 +12,7 @@
 #include "RageException.h"
 #include "Song.h"
 #include "Trail.h"
-#include "XmlFile.h"
+#include "XmlStream.h"
 #include "global.h"
 
 int TrailUtil::GetNumSongs(const Trail* trail) {
@@ -39,25 +40,32 @@ void TrailID::FromTrail(const Trail* p) {
   }
 }
 
-XNode* TrailID::CreateNode() const {
-  XNode* node = new XNode("Trail");
-
-  node->AppendAttr("StepsType", GAMEMAN->GetStepsTypeInfo(st_).name_);
-  node->AppendAttr("CourseDifficulty", DifficultyToString(cd_));
-
-  return node;
+void TrailID::WriteAttrsToXml(XmlWriter& writer) const {
+  writer.Attr("StepsType", GAMEMAN->GetStepsTypeInfo(st_).name_);
+  writer.Attr("CourseDifficulty", DifficultyToString(cd_));
 }
 
-void TrailID::LoadFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "Trail");
+void TrailID::WriteToXml(XmlWriter& writer) const {
+  writer.BeginElement("Trail");
+  WriteAttrsToXml(writer);
+  writer.EndElement();
+}
 
-  std::string temp;
+bool TrailID::LoadFromXml(XmlReader& reader) {
+  ASSERT(reader.Name() == "Trail");
+  st_ = StepsType_Invalid;
+  cd_ = Difficulty_Invalid;
 
-  node->GetAttrValue("StepsType", temp);
-  st_ = GAMEMAN->StringToStepsType(temp);
-
-  node->GetAttrValue("CourseDifficulty", temp);
-  cd_ = StringToDifficulty(temp);
+  std::string_view attr_name;
+  std::string_view attr_val;
+  while (reader.NextAttribute(attr_name, attr_val)) {
+    if (attr_name == "StepsType") {
+      st_ = GAMEMAN->StringToStepsType(std::string(attr_val));
+    } else if (attr_name == "CourseDifficulty") {
+      cd_ = StringToDifficulty(std::string(attr_val));
+    }
+  }
+  return !reader.HasError();
 }
 
 bool TrailID::IsValid() const {

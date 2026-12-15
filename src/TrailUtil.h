@@ -9,7 +9,8 @@
 class Song;
 class Trail;
 class Course;
-class XNode;
+class XmlReader;
+class XmlWriter;
 
 /** @brief Utility functions for dealing with the Trail. */
 namespace TrailUtil {
@@ -37,8 +38,9 @@ class TrailID {
   bool operator<(const TrailID& rhs) const;
   bool MatchesStepsType(StepsType s) const { return st_ == s; }
 
-  XNode* CreateNode() const;
-  void LoadFromNode(const XNode* node);
+  void WriteAttrsToXml(XmlWriter& writer) const;
+  void WriteToXml(XmlWriter& writer) const;
+  bool LoadFromXml(XmlReader& reader);
   bool IsValid() const;
   static void Invalidate(Song* stale_song);
 };

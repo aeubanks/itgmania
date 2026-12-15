@@ -2,6 +2,7 @@
 #define GRADE_H
 
 #include <string>
+#include <string_view>
 
 #include "EnumHelper.h"
 #include "RageUtil.h"
@@ -59,8 +60,18 @@ static inline std::string GradeToString(Grade g) {
       return "NoData";
     case Grade_Failed:
       return "Failed";
-    default:
-      return ssprintf("Tier%02d", g + 1);
+    default: {
+      int tier = g + 1;
+      char buf[6] = {
+          'T',
+          'i',
+          'e',
+          'r',
+          static_cast<char>('0' + tier / 10),
+          static_cast<char>('0' + tier % 10),
+      };
+      return std::string(buf, sizeof(buf));
+    }
   }
 }
 
@@ -76,11 +87,11 @@ std::string GradeToOldString(Grade g);
 Grade GradeToOldGrade(Grade g);
 std::string GradeToLocalizedString(Grade g);
 /**
- * @brief Convert the given std::string into a proper Grade.
+ * @brief Convert the given string into a proper Grade.
  * @param s the string to convert.
  * @return the expected Grade.
  */
-Grade StringToGrade(const std::string& s);
+Grade StringToGrade(std::string_view s);
 LuaDeclareType(Grade);
 extern ThemeMetric<int> NUM_GRADE_TIERS_USED;
 #define NUM_POSSIBLE_GRADES (NUM_GRADE_TIERS_USED + 1)

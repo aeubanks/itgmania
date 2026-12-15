@@ -1,8 +1,8 @@
 #include "Grade.h"
 
 #include <cmath>
-#include <cstdio>
 #include <string>
+#include <string_view>
 
 #include "EnumHelper.h"
 #include "RageLog.h"
@@ -72,24 +72,49 @@ Grade GradeToOldGrade(Grade g) {
   return g;
 }
 
-Grade StringToGrade(const std::string& grade) {
-  std::string s = grade;
-  MakeUpper(s);
+namespace {
 
-  // new style
-  int tier;
-  if (sscanf(grade.c_str(), "Tier%02d", &tier) == 1 && tier >= 0 &&
-      tier < NUM_Grade) {
-    return (Grade)(tier - 1);
-  } else if (s == "FAILED") {
+bool EqualsIgnoreCaseAscii(std::string_view a, std::string_view lower_b) {
+  if (a.size() != lower_b.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < a.size(); ++i) {
+    if ((static_cast<unsigned char>(a[i]) | 0x20u) !=
+        static_cast<unsigned char>(lower_b[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+Grade StringToGrade(std::string_view grade) {
+  if (grade.size() >= 5 && grade.size() <= 6 &&
+      grade.compare(0, 4, "Tier") == 0) {
+    int tier = 0;
+    bool all_digits = true;
+    for (size_t i = 4; i < grade.size(); ++i) {
+      char c = grade[i];
+      if (c < '0' || c > '9') {
+        all_digits = false;
+        break;
+      }
+      tier = tier * 10 + (c - '0');
+    }
+    if (all_digits && tier >= 1 && tier < NUM_Grade) {
+      return static_cast<Grade>(tier - 1);
+    }
+  } else if (EqualsIgnoreCaseAscii(grade, "failed")) {
     return Grade_Failed;
-  } else if (s == "NODATA") {
+  } else if (EqualsIgnoreCaseAscii(grade, "nodata")) {
     return Grade_NoData;
   }
 
-  LOG->Warn("Invalid grade: %s", grade.c_str());
+  LOG->Warn(
+      "Invalid grade: %.*s", static_cast<int>(grade.size()), grade.data());
   return Grade_NoData;
-};
+}
 
 /*
  * (c) 2001-2004 Chris Danford

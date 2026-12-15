@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -38,6 +39,7 @@
 #include "ThemeMetric.h"
 #include "UnlockManager.h"
 #include "XmlFile.h"
+#include "XmlStream.h"
 #include "global.h"
 
 ThemeMetric<int> SORT_BPM_DIVISION("MusicWheel", "SortBPMDivision");
@@ -1434,15 +1436,36 @@ XNode* SongID::CreateNode() const {
   return node;
 }
 
-void SongID::LoadFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "Song");
-  node->GetAttrValue("Dir", dir_);
+void SongID::WriteAttrsToXml(XmlWriter& writer) const {
+  writer.Attr("Dir", dir_);
+}
+
+void SongID::WriteToXml(XmlWriter& writer) const {
+  writer.BeginElement("Song");
+  WriteAttrsToXml(writer);
+  writer.EndElement();
+}
+
+bool SongID::LoadFromXml(XmlReader& reader) {
+  ASSERT(reader.Name() == "Song");
+  dir_.clear();
+  std::string_view attr_name;
+  std::string_view attr_val;
+  while (reader.NextAttribute(attr_name, attr_val)) {
+    if (attr_name == "Dir") {
+      dir_.assign(attr_val.data(), attr_val.size());
+    }
+  }
+  if (reader.HasError()) {
+    return false;
+  }
 
   // HACK for backwards compatibility: /AdditionalSongs has been merged into
   // /Songs
   if (Left(dir_, 16) == "AdditionalSongs/") {
     dir_.replace(0, 16, "Songs/");
   }
+  return true;
 }
 
 std::string SongID::ToString() const { return dir_; }
