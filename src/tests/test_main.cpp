@@ -1,5 +1,11 @@
 #include <gtest/gtest.h>
 
+#if defined(__linux__) || defined(__APPLE__) || defined(_MSC_VER)
+#include <mimalloc.h>
+
+#include <cstdlib>
+#endif
+
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -82,6 +88,22 @@ TEST(TestEnvironment, FallbackThemeAndSingletonsLoaded) {
   EXPECT_EQ(CommonMetrics::WINDOW_TITLE.GetValue(), "StepMania");
   EXPECT_NE(GAMESTATE->GetCurrentGame(), nullptr);
 }
+
+#if defined(__linux__) || defined(__APPLE__) || defined(_MSC_VER)
+TEST(Allocator, UsesMimalloc) {
+  EXPECT_GT(mi_version(), 0);
+
+  void* c_ptr = std::malloc(64);
+  ASSERT_NE(c_ptr, nullptr);
+  EXPECT_TRUE(mi_any_heap_contains(c_ptr));
+  std::free(c_ptr);
+
+  void* cpp_ptr = ::operator new(64);
+  ASSERT_NE(cpp_ptr, nullptr);
+  EXPECT_TRUE(mi_any_heap_contains(cpp_ptr));
+  ::operator delete(cpp_ptr);
+}
+#endif
 
 }  // namespace
 

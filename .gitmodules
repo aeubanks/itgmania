@@ -54,3 +54,7 @@
 	path = extern/googletest
 	url = https://github.com/google/googletest.git
 	shallow = true
+[submodule "extern/mimalloc"]
+	path = extern/mimalloc
+	url = https://github.com/microsoft/mimalloc.git
+	shallow = true

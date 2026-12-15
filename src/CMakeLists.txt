@@ -62,13 +62,33 @@ else()
 endif()
 source_group("Entry Point" FILES ${SM_ENTRYPOINT_SRC})
 
+function(sm_link_mimalloc target)
+  if(TARGET mimalloc-obj)
+    target_link_libraries("${target}" PRIVATE mimalloc-obj)
+  elseif(TARGET mimalloc)
+    target_link_libraries("${target}" PRIVATE mimalloc)
+    if(APPLE)
+      target_link_options("${target}" PRIVATE "-Wl,-u,_mi_version")
+    elseif(MSVC)
+      target_link_options("${target}" PRIVATE
+        "/INCLUDE:$<IF:$<EQUAL:${CMAKE_SIZEOF_VOID_P},4>,_mi_version,mi_version>")
+    endif()
+  endif()
+endfunction()
+
 function(sm_copy_runtime_libraries target)
   if(WIN32)
+    set(_runtime_dlls ${SM_FFMPEG_WIN32_DLL_FILES})
+    if(TARGET mimalloc)
+      list(APPEND _runtime_dlls
+        "$<TARGET_FILE:mimalloc>"
+        "${SM_MIMALLOC_REDIRECT_DLL}")
+    endif()
     add_custom_command(TARGET "${target}" POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
-              ${SM_FFMPEG_WIN32_DLL_FILES}
+              ${_runtime_dlls}
               "$<TARGET_FILE_DIR:${target}>"
-      COMMENT "Copying FFmpeg runtime DLLs"
+      COMMENT "Copying runtime DLLs"
       VERBATIM)
   endif()
 endfunction()
@@ -93,6 +113,7 @@ add_executable("${SM_EXE_NAME}" ${SM_EXECUTABLE_OPTIONS}
                ${SM_ENTRYPOINT_SRC}
                ${SM_WINDOWS_RESOURCE_SRC})
 
+sm_link_mimalloc("${SM_EXE_NAME}")
 target_link_libraries("${SM_EXE_NAME}" PRIVATE itgmania_core)
 
 set_target_properties("${SM_EXE_NAME}"
@@ -235,7 +256,22 @@ elseif(APPLE)
       RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO
       "${SM_ROOT_DIR}"
       MACOSX_BUNDLE_INFO_PLIST
-      "${SM_XCODE_DIR}/Info.plist.in")
+      "${SM_XCODE_DIR}/Info.plist.in"
+      INSTALL_RPATH
+      "@executable_path/../Frameworks"
+      BUILD_WITH_INSTALL_RPATH
+      TRUE)
+
+  if(TARGET mimalloc)
+    add_custom_command(TARGET "${SM_EXE_NAME}" POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory
+              "$<TARGET_FILE_DIR:${SM_EXE_NAME}>/../Frameworks"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+              "$<TARGET_FILE:mimalloc>"
+              "$<TARGET_FILE_DIR:${SM_EXE_NAME}>/../Frameworks/"
+      COMMENT "Copying mimalloc runtime library into app bundle"
+      VERBATIM)
+  endif()
 
   set(APPLE_BUNDLE_RESOURCES
     "${SM_ROOT_DIR}/Announcers"
@@ -548,6 +584,10 @@ if(WIN32)
           DESTINATION "${SM_FULL_INSTALLATION_PATH}")
   install(FILES "${SM_PROGRAM_DIR}/ITGmania.vdi"
           DESTINATION "${SM_FULL_INSTALLATION_PATH}")
+  if(TARGET mimalloc)
+    install(FILES "$<TARGET_FILE:mimalloc>" "${SM_MIMALLOC_REDIRECT_DLL}"
+            DESTINATION "${SM_FULL_INSTALLATION_PATH}")
+  endif()
   if(MSVC)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${SM_FULL_INSTALLATION_PATH}")
     include(InstallRequiredSystemLibraries)
@@ -625,6 +665,7 @@ add_executable(itgmania_unit_tests
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_steps_note_data.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_timing_data.cpp")
 
+sm_link_mimalloc(itgmania_unit_tests)
 target_link_libraries(itgmania_unit_tests
   PRIVATE itgmania_core GTest::gtest)
 
