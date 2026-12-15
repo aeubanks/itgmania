@@ -301,6 +301,10 @@ class PrefsManager {
   // profile's data will be discarded.
   Preference<bool> sign_profile_data_;
 
+  // If true, save profile stats in binary protobuf format (Stats.pb) instead
+  // of XML (Stats.xml / Stats.xml.gz).
+  Preference<bool> profile_data_protobuf_;
+
   // Used to control the ordering of the player profiles.
   // See the the definition of ProfileSortOrder above about the available sort
   // options.

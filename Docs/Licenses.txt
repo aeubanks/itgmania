@@ -147,6 +147,7 @@ projects.
 * miniz: MIT
 * ogg: BSD
 * pcre: BSD
+* protozero: BSD-2-Clause (with Apache-2.0 parts from Folly)
 * vorbis: BSD
 * zlib: under the zlib license
 

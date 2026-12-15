@@ -1,0 +1,434 @@
+syntax = "proto3";
+
+package itgmania.profile;
+
+// Wire specification for binary profile statistics (Stats.pb).
+// Encoded and decoded directly via mapbox/protozero in ProfileStatsProto.cpp.
+// Do not renumber or reuse field numbers or enum values.
+
+enum SortOrder {
+  SORT_ORDER_UNSPECIFIED = 0;
+  SORT_ORDER_PREFERRED = 1;
+  SORT_ORDER_SERIES = 2;
+  SORT_ORDER_GROUP = 3;
+  SORT_ORDER_TITLE = 4;
+  SORT_ORDER_BPM = 5;
+  SORT_ORDER_POPULARITY = 6;
+  SORT_ORDER_POPULARITY_P1 = 7;
+  SORT_ORDER_POPULARITY_P2 = 8;
+  SORT_ORDER_TOP_GRADES = 9;
+  SORT_ORDER_TOP_GRADES_P1 = 10;
+  SORT_ORDER_TOP_GRADES_P2 = 11;
+  SORT_ORDER_RECENT = 12;
+  SORT_ORDER_RECENT_P1 = 13;
+  SORT_ORDER_RECENT_P2 = 14;
+  SORT_ORDER_ARTIST = 15;
+  SORT_ORDER_GENRE = 16;
+  SORT_ORDER_LENGTH = 17;
+  SORT_ORDER_METER = 18;
+  SORT_ORDER_BEGINNER_METER = 19;
+  SORT_ORDER_EASY_METER = 20;
+  SORT_ORDER_MEDIUM_METER = 21;
+  SORT_ORDER_HARD_METER = 22;
+  SORT_ORDER_CHALLENGE_METER = 23;
+  SORT_ORDER_DOUBLE_EASY_METER = 24;
+  SORT_ORDER_DOUBLE_MEDIUM_METER = 25;
+  SORT_ORDER_DOUBLE_HARD_METER = 26;
+  SORT_ORDER_DOUBLE_CHALLENGE_METER = 27;
+  SORT_ORDER_MODE_MENU = 28;
+  SORT_ORDER_ALL_COURSES = 29;
+  SORT_ORDER_NONSTOP_COURSES = 30;
+  SORT_ORDER_ONI_COURSES = 31;
+  SORT_ORDER_ENDLESS_COURSES = 32;
+  SORT_ORDER_ROULETTE = 33;
+}
+
+enum Difficulty {
+  DIFFICULTY_UNSPECIFIED = 0;
+  DIFFICULTY_BEGINNER = 1;
+  DIFFICULTY_EASY = 2;
+  DIFFICULTY_MEDIUM = 3;
+  DIFFICULTY_HARD = 4;
+  DIFFICULTY_CHALLENGE = 5;
+  DIFFICULTY_EDIT = 6;
+}
+
+enum StepsType {
+  STEPS_TYPE_UNSPECIFIED = 0;
+  STEPS_TYPE_DANCE_SINGLE = 1;
+  STEPS_TYPE_DANCE_DOUBLE = 2;
+  STEPS_TYPE_DANCE_COUPLE = 3;
+  STEPS_TYPE_DANCE_SOLO = 4;
+  STEPS_TYPE_DANCE_THREEPANEL = 5;
+  STEPS_TYPE_DANCE_ROUTINE = 6;
+  STEPS_TYPE_PUMP_SINGLE = 7;
+  STEPS_TYPE_PUMP_HALFDOUBLE = 8;
+  STEPS_TYPE_PUMP_DOUBLE = 9;
+  STEPS_TYPE_PUMP_COUPLE = 10;
+  STEPS_TYPE_PUMP_ROUTINE = 11;
+  STEPS_TYPE_TECHNO_SINGLE4 = 12;
+  STEPS_TYPE_TECHNO_SINGLE5 = 13;
+  STEPS_TYPE_TECHNO_SINGLE8 = 14;
+  STEPS_TYPE_TECHNO_DOUBLE4 = 15;
+  STEPS_TYPE_TECHNO_DOUBLE5 = 16;
+  STEPS_TYPE_TECHNO_DOUBLE8 = 17;
+  STEPS_TYPE_LIGHTS_CABINET = 18;
+}
+
+enum GoalType {
+  GOAL_TYPE_UNSPECIFIED = 0;
+  GOAL_TYPE_CALORIES = 1;
+  GOAL_TYPE_TIME = 2;
+  GOAL_TYPE_NONE = 3;
+}
+
+enum PlayMode {
+  PLAY_MODE_UNSPECIFIED = 0;
+  PLAY_MODE_REGULAR = 1;
+  PLAY_MODE_NONSTOP = 2;
+  PLAY_MODE_ONI = 3;
+  PLAY_MODE_ENDLESS = 4;
+  PLAY_MODE_BATTLE = 5;
+  PLAY_MODE_RAVE = 6;
+}
+
+enum Grade {
+  GRADE_UNSPECIFIED = 0;
+  GRADE_TIER01 = 1;
+  GRADE_TIER02 = 2;
+  GRADE_TIER03 = 3;
+  GRADE_TIER04 = 4;
+  GRADE_TIER05 = 5;
+  GRADE_TIER06 = 6;
+  GRADE_TIER07 = 7;
+  GRADE_TIER08 = 8;
+  GRADE_TIER09 = 9;
+  GRADE_TIER10 = 10;
+  GRADE_TIER11 = 11;
+  GRADE_TIER12 = 12;
+  GRADE_TIER13 = 13;
+  GRADE_TIER14 = 14;
+  GRADE_TIER15 = 15;
+  GRADE_TIER16 = 16;
+  GRADE_TIER17 = 17;
+  GRADE_TIER18 = 18;
+  GRADE_TIER19 = 19;
+  GRADE_TIER20 = 20;
+  GRADE_FAILED = 21;
+}
+
+enum RankingCategory {
+  RANKING_CATEGORY_UNSPECIFIED = 0;
+  RANKING_CATEGORY_A = 1;
+  RANKING_CATEGORY_B = 2;
+  RANKING_CATEGORY_C = 3;
+  RANKING_CATEGORY_D = 4;
+}
+
+enum StageAward {
+  STAGE_AWARD_UNSPECIFIED = 0;
+  STAGE_AWARD_FULL_COMBO_W3 = 1;
+  STAGE_AWARD_SINGLE_DIGIT_W3 = 2;
+  STAGE_AWARD_ONE_W3 = 3;
+  STAGE_AWARD_FULL_COMBO_W2 = 4;
+  STAGE_AWARD_SINGLE_DIGIT_W2 = 5;
+  STAGE_AWARD_ONE_W2 = 6;
+  STAGE_AWARD_FULL_COMBO_W1 = 7;
+  STAGE_AWARD_80_PERCENT_W3 = 8;
+  STAGE_AWARD_90_PERCENT_W3 = 9;
+  STAGE_AWARD_100_PERCENT_W3 = 10;
+}
+
+enum PeakComboAward {
+  PEAK_COMBO_AWARD_UNSPECIFIED = 0;
+  PEAK_COMBO_AWARD_1000 = 1;
+  PEAK_COMBO_AWARD_2000 = 2;
+  PEAK_COMBO_AWARD_3000 = 3;
+  PEAK_COMBO_AWARD_4000 = 4;
+  PEAK_COMBO_AWARD_5000 = 5;
+  PEAK_COMBO_AWARD_6000 = 6;
+  PEAK_COMBO_AWARD_7000 = 7;
+  PEAK_COMBO_AWARD_8000 = 8;
+  PEAK_COMBO_AWARD_9000 = 9;
+  PEAK_COMBO_AWARD_10000 = 10;
+}
+
+enum PlayerNumber {
+  PLAYER_NUMBER_UNSPECIFIED = 0;
+  PLAYER_NUMBER_P1 = 1;
+  PLAYER_NUMBER_P2 = 2;
+}
+
+// Timezone-independent wall-clock date/time using full year and 1-based month.
+// Omitted when equal to default DateTime().
+message DateTime {
+  int32 year = 1;
+  uint32 month = 2;
+  uint32 day = 3;
+  uint32 hour = 4;
+  uint32 minute = 5;
+  uint32 second = 6;
+}
+
+message SongID {
+  string dir = 1;
+}
+
+message StepsID {
+  StepsType steps_type = 1;
+  Difficulty difficulty = 2;
+  string description = 3;
+  uint32 hash = 4;
+}
+
+message CourseID {
+  string path = 1;
+  string full_title = 2;
+}
+
+message TrailID {
+  StepsType steps_type = 1;
+  Difficulty course_difficulty = 2;
+}
+
+message StyleID {
+  string game = 1;
+  string style = 2;
+}
+
+message TapNoteScores {
+  int32 hit_mine = 1;
+  int32 avoid_mine = 2;
+  int32 checkpoint_miss = 3;
+  int32 miss = 4;
+  int32 w5 = 5;
+  int32 w4 = 6;
+  int32 w3 = 7;
+  int32 w2 = 8;
+  int32 w1 = 9;
+  int32 checkpoint_hit = 10;
+}
+
+message HoldNoteScores {
+  int32 let_go = 1;
+  int32 held = 2;
+  int32 missed = 3;
+}
+
+message RadarValues {
+  float stream = 1;
+  float voltage = 2;
+  float air = 3;
+  float freeze = 4;
+  float chaos = 5;
+  float notes = 6;
+  sint32 taps_and_holds = 7;
+  sint32 jumps = 8;
+  sint32 holds = 9;
+  sint32 mines = 10;
+  sint32 hands = 11;
+  sint32 rolls = 12;
+  sint32 lifts = 13;
+  sint32 fakes = 14;
+}
+
+message RoutinePlayerData {
+  PlayerNumber player_number = 1;
+  string name = 2;
+  Grade grade = 3;
+  uint32 score = 4;
+  float percent_dp = 5;
+  uint32 max_combo = 6;
+  string player_guid = 7;
+  TapNoteScores tap_note_scores = 8;
+  HoldNoteScores hold_note_scores = 9;
+}
+
+message RoutineData {
+  repeated RoutinePlayerData players = 1;
+}
+
+message HighScore {
+  string name = 1;
+  Grade grade = 2;
+  uint32 score = 3;
+  float percent_dp = 4;
+  float survive_seconds = 5;
+  uint32 max_combo = 6;
+  StageAward stage_award = 7;
+  PeakComboAward peak_combo_award = 8;
+  string modifiers = 9;
+  DateTime date_time = 10;
+  string player_guid = 11;
+  string machine_guid = 12;
+  int32 product_id = 13;
+  TapNoteScores tap_note_scores = 14;
+  HoldNoteScores hold_note_scores = 15;
+  RadarValues radar_values = 16;
+  float life_remaining_seconds = 17;
+  bool disqualified = 18;
+  RoutineData routine_data = 19;
+}
+
+message HighScoreList {
+  int32 num_times_played = 1;
+  DateTime last_played = 2;
+  Grade high_grade = 3;
+  repeated HighScore high_scores = 4;
+}
+
+message Screenshot {
+  string file_name = 1;
+  string md5 = 2;
+  HighScore high_score = 3;
+}
+
+message LuaValue {
+  oneof value {
+    string string_value = 1;
+    double number_value = 2;
+    bool bool_value = 3;
+    LuaTable table_value = 4;
+  }
+}
+
+message LuaTableEntry {
+  oneof key {
+    string string_key = 1;
+    double number_key = 2;
+  }
+  LuaValue value = 3;
+}
+
+message LuaTable {
+  repeated LuaTableEntry entries = 1;
+}
+
+message UnlockEntry {
+  string unlock_entry_id = 1;
+  string auth = 2;
+}
+
+message PlayModeCount {
+  PlayMode play_mode = 1;
+  int32 count = 2;
+}
+
+message StyleCount {
+  StyleID style = 1;
+  int32 count = 2;
+}
+
+message DifficultyCount {
+  Difficulty difficulty = 1;
+  int32 count = 2;
+}
+
+message MeterCount {
+  int32 meter = 1;
+  int32 count = 2;
+}
+
+message GradeCount {
+  Grade grade = 1;
+  int32 count = 2;
+}
+
+message GeneralData {
+  string display_name = 1;
+  string character_id = 2;
+  string last_used_high_score_name = 3;
+  int32 weight_pounds = 4;
+  float voomax = 5;
+  int32 birth_year = 6;
+  bool ignore_step_count_calories = 7;
+  bool is_male = 8;
+  bool is_machine = 9;
+  string guid = 10;
+  SortOrder sort_order = 11;
+  Difficulty last_difficulty = 12;
+  Difficulty last_course_difficulty = 13;
+  StepsType last_steps_type = 14;
+  SongID last_song = 15;
+  CourseID last_course = 16;
+  int32 current_combo = 17;
+  int32 total_sessions = 18;
+  int32 total_session_seconds = 19;
+  int32 total_gameplay_seconds = 20;
+  float total_calories_burned = 21;
+  GoalType goal_type = 22;
+  int32 goal_calories = 23;
+  int32 goal_seconds = 24;
+  string last_played_machine_guid = 25;
+  DateTime last_played_date = 26;
+  int32 total_dance_points = 27;
+  int32 num_extra_stages_passed = 28;
+  int32 num_extra_stages_failed = 29;
+  int32 num_toasties = 30;
+  int32 total_taps_and_holds = 31;
+  int32 total_jumps = 32;
+  int32 total_holds = 33;
+  int32 total_rolls = 34;
+  int32 total_mines = 35;
+  int32 total_hands = 36;
+  int32 total_lifts = 37;
+  int32 num_total_songs_played = 38;
+  map<string, string> default_modifiers = 39;
+  repeated UnlockEntry unlocks = 40;
+  repeated PlayModeCount num_songs_played_by_play_mode = 41;
+  repeated StyleCount num_songs_played_by_style = 42;
+  repeated DifficultyCount num_songs_played_by_difficulty = 43;
+  repeated MeterCount num_songs_played_by_meter = 44;
+  repeated PlayModeCount num_stages_passed_by_play_mode = 45;
+  repeated GradeCount num_stages_passed_by_grade = 46;
+  LuaTable user_table = 47;
+}
+
+message StepsScoresEntry {
+  StepsID steps = 1;
+  HighScoreList high_score_list = 2;
+}
+
+message SongScoresEntry {
+  SongID song = 1;
+  repeated StepsScoresEntry steps_scores = 2;
+}
+
+message TrailScoresEntry {
+  TrailID trail = 1;
+  HighScoreList high_score_list = 2;
+}
+
+message CourseScoresEntry {
+  CourseID course = 1;
+  repeated TrailScoresEntry trail_scores = 2;
+}
+
+message CategoryScoreEntry {
+  StepsType steps_type = 1;
+  RankingCategory ranking_category = 2;
+  HighScoreList high_score_list = 3;
+}
+
+message CalorieEntry {
+  DateTime date = 1;
+  float calories_burned = 2;
+}
+
+message CoinData {
+  repeated int32 last_days = 1;
+  repeated int32 last_weeks = 2;
+  repeated int32 day_of_week = 3;
+  repeated int32 hour = 4;
+}
+
+message ProfileStats {
+  uint32 schema_version = 1;
+  GeneralData general_data = 2;
+  repeated SongScoresEntry song_scores = 3;
+  repeated CourseScoresEntry course_scores = 4;
+  repeated CategoryScoreEntry category_scores = 5;
+  repeated Screenshot screenshots = 6;
+  repeated CalorieEntry calorie_data = 7;
+  CoinData coin_data = 8;
+}

@@ -350,6 +350,9 @@ float HighScore::GetSurvivalSeconds() const {
 }
 std::string HighScore::GetModifiers() const { return impl_->modifiers_; }
 DateTime HighScore::GetDateTime() const { return impl_->date_time_; }
+std::string HighScore::GetPlayerGuid() const { return impl_->player_guid_; }
+std::string HighScore::GetMachineGuid() const { return impl_->machine_guid_; }
+int HighScore::GetProductID() const { return impl_->product_id_; }
 int HighScore::GetTapNoteScore(TapNoteScore tns) const {
   return impl_->tap_note_scores_[tns];
 }
@@ -398,8 +401,44 @@ void HighScore::SetRoutine(bool b) { impl_->is_routine_ = b; }
 bool HighScore::IsRoutine() const { return impl_->is_routine_; }
 
 // Getters
+std::string HighScore::GetPlayerName(const PlayerNumber& player_num) const {
+  return impl_->player_names_.at(player_num);
+}
+
+Grade HighScore::GetPlayerGrade(const PlayerNumber& player_num) const {
+  return impl_->player_grades_.at(player_num);
+}
+
+unsigned int HighScore::GetPlayerScore(const PlayerNumber& player_num) const {
+  return impl_->player_scores_.at(player_num);
+}
+
+float HighScore::GetPlayerPercentDP(const PlayerNumber& player_num) const {
+  return impl_->player_percent_d_ps_.at(player_num);
+}
+
+unsigned int HighScore::GetPlayerMaxCombo(
+    const PlayerNumber& player_num) const {
+  return impl_->player_max_combos_.at(player_num);
+}
+
 std::string HighScore::GetPlayerGuid(const PlayerNumber& player_num) const {
   return impl_->player_guids_.at(player_num);
+}
+
+int HighScore::GetPlayerTapNoteScore(
+    const PlayerNumber& player_num, const TapNoteScore tns) const {
+  return impl_->player_tap_note_scores_.at(player_num)[tns];
+}
+
+int HighScore::GetPlayerHoldNoteScore(
+    const PlayerNumber& player_num, const HoldNoteScore hns) const {
+  return impl_->player_hold_note_scores_.at(player_num)[hns];
+}
+
+void HighScore::SetPlayerName(
+    const PlayerNumber& player_num, const std::string& name) {
+  impl_->player_names_[player_num] = name;
 }
 
 void HighScore::SetPlayerGrade(const PlayerNumber& player_num, Grade grade) {

@@ -233,6 +233,7 @@ class SongID {
 
   XNode* CreateNode() const;
   void LoadFromNode(const XNode* node);
+  void FromData(std::string dir);
   void FromString(std::string dir) { dir_ = dir; }
   std::string ToString() const;
   bool IsValid() const;

@@ -53,6 +53,9 @@ struct HighScore {
    * @return the modifiers. */
   std::string GetModifiers() const;
   DateTime GetDateTime() const;
+  std::string GetPlayerGuid() const;
+  std::string GetMachineGuid() const;
+  int GetProductID() const;
   int GetTapNoteScore(TapNoteScore tns) const;
   int GetHoldNoteScore(HoldNoteScore tns) const;
   const RadarValues& GetRadarValues() const;
@@ -87,8 +90,18 @@ struct HighScore {
   void SetDisqualified(bool b);
   void SetRoutine(bool b);
 
-  // Getters for player attributes
+  // Getters and setters for player attributes
+  std::string GetPlayerName(const PlayerNumber& pn) const;
+  Grade GetPlayerGrade(const PlayerNumber& pn) const;
+  unsigned int GetPlayerScore(const PlayerNumber& pn) const;
+  float GetPlayerPercentDP(const PlayerNumber& pn) const;
+  unsigned int GetPlayerMaxCombo(const PlayerNumber& pn) const;
   std::string GetPlayerGuid(const PlayerNumber& pn) const;
+  int GetPlayerTapNoteScore(
+      const PlayerNumber& pn, const TapNoteScore tap_note_score) const;
+  int GetPlayerHoldNoteScore(
+      const PlayerNumber& pn, const HoldNoteScore hold_note_score) const;
+  void SetPlayerName(const PlayerNumber& pn, const std::string& name);
   void SetPlayerGrade(const PlayerNumber& pn, const Grade g);
   void SetPlayerScore(const PlayerNumber& pn, unsigned int score);
   void SetPlayerPercentDP(const PlayerNumber& pn, float f);
@@ -147,6 +160,10 @@ struct HighScoreList {
 
   void AddHighScore(HighScore hs, int& index_out, bool is_machine);
   void IncrementPlayCount(DateTime last_played);
+  void SetPlayCount(int num_times_played, DateTime last_played) {
+    num_times_played_ = num_times_played;
+    last_played_ = last_played;
+  }
   void RemoveAllButOneOfEachName();
   void ClampSize(bool is_machine);
 

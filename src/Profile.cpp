@@ -6,6 +6,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -33,6 +34,7 @@
 #include "Preference.h"
 #include "PrefsManager.h"
 #include "ProfileManager.h"
+#include "ProfileStatsProto.h"
 #include "RageFile.h"
 #include "RageFileDriverDeflate.h"
 #include "RageFileManager.h"
@@ -56,6 +58,7 @@
 #include "XmlFileUtil.h"
 #include "global.h"
 
+const std::string STATS_PB = "Stats.pb";
 const std::string STATS_XML = "Stats.xml";
 const std::string STATS_XML_GZ = "Stats.xml.gz";
 /** @brief The filename for where one can edit their personal profile
@@ -75,12 +78,65 @@ const std::string SONGS_SUBDIR = "Songs/";
 
 ThemeMetric<bool> SHOW_COIN_DATA("Profile", "ShowCoinData");
 static Preference<bool> g_bProfileDataCompress("ProfileDataCompress", false);
-static ThemeMetric<std::string> UNLOCK_AUTH_STRING(
-    "Profile", "UnlockAuthString");
+ThemeMetric<std::string> UNLOCK_AUTH_STRING("Profile", "UnlockAuthString");
 #define GUID_SIZE_BYTES 8
 
 #define MAX_EDITABLE_INI_SIZE_BYTES 2 * 1024               // 2KB
+#define MAX_PLAYER_STATS_PB_SIZE_BYTES 100 * 1024 * 1024   // 100MB
 #define MAX_PLAYER_STATS_XML_SIZE_BYTES 100 * 1024 * 1024  // 100MB
+
+namespace {
+
+enum class StatsFormat { kProtobuf, kXml, kXmlGz };
+
+const std::string& StatsFileName(StatsFormat format) {
+  switch (format) {
+    case StatsFormat::kProtobuf:
+      return STATS_PB;
+    case StatsFormat::kXml:
+      return STATS_XML;
+    case StatsFormat::kXmlGz:
+      return STATS_XML_GZ;
+  }
+  FAIL_M(ssprintf("Unexpected StatsFormat: %d", static_cast<int>(format)));
+}
+
+std::optional<StatsFormat> FindStatsFormat(const std::string& dir_with_prefix) {
+  if (IsAFile(dir_with_prefix + STATS_PB)) {
+    return StatsFormat::kProtobuf;
+  }
+  if (IsAFile(dir_with_prefix + STATS_XML)) {
+    return StatsFormat::kXml;
+  }
+  if (IsAFile(dir_with_prefix + STATS_XML_GZ)) {
+    return StatsFormat::kXmlGz;
+  }
+  return std::nullopt;
+}
+
+void RemoveAlternateStatsFiles(
+    const std::string& dir_with_prefix, StatsFormat keep) {
+  static constexpr StatsFormat kAllFormats[] = {
+      StatsFormat::kProtobuf,
+      StatsFormat::kXml,
+      StatsFormat::kXmlGz,
+  };
+  for (StatsFormat format : kAllFormats) {
+    if (format == keep) {
+      continue;
+    }
+    const std::string path = dir_with_prefix + StatsFileName(format);
+    if (FILEMAN->IsAFile(path)) {
+      FILEMAN->Remove(path);
+    }
+    const std::string sig_path = path + SIGNATURE_APPEND;
+    if (FILEMAN->IsAFile(sig_path)) {
+      FILEMAN->Remove(sig_path);
+    }
+  }
+}
+
+}  // namespace
 
 const int DEFAULT_WEIGHT_POUNDS = 120;
 const float DEFAULT_BIRTH_YEAR = 1995;
@@ -1120,7 +1176,7 @@ bool Profile::HandleStatsPrefixChange(std::string dir, bool require_signature) {
   float total_calories_burned = total_calories_burned_;
   LuaTable user_table = user_table_;
   bool need_to_create_file = false;
-  if (IsAFile(dir + PROFILEMAN->GetStatsPrefix() + STATS_XML)) {
+  if (FindStatsFormat(dir + PROFILEMAN->GetStatsPrefix()).has_value()) {
     LoadAllFromDir(dir, require_signature);
   } else {
     ClearStats();
@@ -1289,17 +1345,11 @@ void Profile::LoadSongsFromDir(
 ProfileLoadResult Profile::LoadStatsFromDir(
     std::string dir, bool require_signature) {
   dir = dir + PROFILEMAN->GetStatsPrefix();
-  // Check for the existance of stats.xml
-  std::string fn = dir + STATS_XML;
-  bool compressed = false;
-  if (!IsAFile(fn)) {
-    // Check for the existance of stats.xml.gz
-    fn = dir + STATS_XML_GZ;
-    compressed = true;
-    if (!IsAFile(fn)) {
-      return ProfileLoadResult_FailedNoProfile;
-    }
+  const std::optional<StatsFormat> format = FindStatsFormat(dir);
+  if (!format.has_value()) {
+    return ProfileLoadResult_FailedNoProfile;
   }
+  const std::string fn = dir + StatsFileName(*format);
 
   int i_error;
   std::unique_ptr<RageFileBasic> file(
@@ -1309,7 +1359,7 @@ ProfileLoadResult Profile::LoadStatsFromDir(
     return ProfileLoadResult_FailedTampered;
   }
 
-  if (compressed) {
+  if (*format == StatsFormat::kXmlGz) {
     std::string s_error;
     uint32_t crc32;
     RageFileObjInflate* inflate = GunzipFile(file.release(), s_error, &crc32);
@@ -1321,11 +1371,14 @@ ProfileLoadResult Profile::LoadStatsFromDir(
     file.reset(inflate);
   }
 
-  // Don't load unreasonably large stats.xml files.
+  // Don't load unreasonably large stats files.
   if (!IsMachine())  // only check stats coming from the player
   {
-    int bytes = file->GetFileSize();
-    if (bytes > MAX_PLAYER_STATS_XML_SIZE_BYTES) {
+    const int bytes = file->GetFileSize();
+    const int max_bytes = (*format == StatsFormat::kProtobuf)
+                              ? MAX_PLAYER_STATS_PB_SIZE_BYTES
+                              : MAX_PLAYER_STATS_XML_SIZE_BYTES;
+    if (bytes < 0 || bytes > max_bytes) {
       LuaHelpers::ReportScriptErrorFmt(
           "The file '%s' is unreasonably large.  It won't be loaded.",
           fn.c_str());
@@ -1334,25 +1387,24 @@ ProfileLoadResult Profile::LoadStatsFromDir(
   }
 
   if (require_signature) {
-    std::string stats_xml_sig_file = fn + SIGNATURE_APPEND;
+    std::string stats_sig_file = fn + SIGNATURE_APPEND;
     std::string dont_share_file = dir + DONT_SHARE_SIG;
 
     LOG->Trace(
         "Verifying don't share signature \"%s\" against \"%s\"",
-        dont_share_file.c_str(), stats_xml_sig_file.c_str());
-    // verify the stats.xml signature with the "don't share" file
-    if (!CryptManager::VerifyFileWithFile(
-            stats_xml_sig_file, dont_share_file)) {
+        dont_share_file.c_str(), stats_sig_file.c_str());
+    // verify the stats signature with the "don't share" file
+    if (!CryptManager::VerifyFileWithFile(stats_sig_file, dont_share_file)) {
       LuaHelpers::ReportScriptErrorFmt(
           "The don't share check for '%s' failed.  Data will be ignored.",
-          stats_xml_sig_file.c_str());
+          stats_sig_file.c_str());
       return ProfileLoadResult_FailedTampered;
     }
     LOG->Trace("Done.");
 
-    // verify stats.xml
-    LOG->Trace("Verifying stats.xml signature");
-    if (!CryptManager::VerifyFileWithFile(fn, stats_xml_sig_file)) {
+    // verify stats file
+    LOG->Trace("Verifying stats signature");
+    if (!CryptManager::VerifyFileWithFile(fn, stats_sig_file)) {
       LuaHelpers::ReportScriptErrorFmt(
           "The signature check for '%s' failed.  Data will be ignored.",
           fn.c_str());
@@ -1362,13 +1414,29 @@ ProfileLoadResult Profile::LoadStatsFromDir(
   }
 
   LOG->Trace("Loading %s", fn.c_str());
-  XNode xml;
-  if (!XmlFileUtil::LoadFromFileShowErrors(xml, *file.get())) {
-    return ProfileLoadResult_FailedTampered;
+  switch (*format) {
+    case StatsFormat::kProtobuf: {
+      std::string buf;
+      if (file->Read(buf) == -1) {
+        LOG->Trace(
+            "Error reading %s: %s", fn.c_str(), file->GetError().c_str());
+        return ProfileLoadResult_FailedTampered;
+      }
+      const ProfileLoadResult ret = ProfileStatsProto::Deserialize(*this, buf);
+      LOG->Trace("Done.");
+      return ret;
+    }
+    case StatsFormat::kXml:
+    case StatsFormat::kXmlGz: {
+      XNode xml;
+      if (!XmlFileUtil::LoadFromFileShowErrors(xml, *file.get())) {
+        return ProfileLoadResult_FailedTampered;
+      }
+      LOG->Trace("Done.");
+      return LoadStatsXmlFromNode(&xml);
+    }
   }
-  LOG->Trace("Done.");
-
-  return LoadStatsXmlFromNode(&xml);
+  FAIL_M(ssprintf("Unexpected StatsFormat: %d", static_cast<int>(*format)));
 }
 
 void Profile::LoadTypeFromDir(std::string dir) {
@@ -1460,7 +1528,7 @@ bool Profile::SaveAllToDir(std::string dir, bool sign_data) const {
   // Save editable.ini
   SaveEditableDataToDir(dir);
 
-  bool saved = SaveStatsXmlToDir(dir, sign_data);
+  bool saved = SaveStatsToDir(dir, sign_data);
 
   SaveStatsWebPageToDir(dir);
 
@@ -1516,16 +1584,32 @@ XNode* Profile::SaveStatsXmlCreateNode() const {
   return xml;
 }
 
-bool Profile::SaveStatsXmlToDir(std::string dir, bool sign_data) const {
-  LOG->Trace("SaveStatsXmlToDir: %s", dir.c_str());
-  std::unique_ptr<XNode> xml(SaveStatsXmlCreateNode());
+bool Profile::SaveStatsToDir(std::string dir, bool sign_data) const {
+  LOG->Trace("SaveStatsToDir: %s", dir.c_str());
+
+  const StatsFormat target =
+      PREFSMAN->profile_data_protobuf_
+          ? StatsFormat::kProtobuf
+          : (g_bProfileDataCompress ? StatsFormat::kXmlGz : StatsFormat::kXml);
 
   dir = dir + PROFILEMAN->GetStatsPrefix();
-  // Save stats.xml
-  std::string fn = dir + (g_bProfileDataCompress ? STATS_XML_GZ : STATS_XML);
+  const std::string fn = dir + StatsFileName(target);
 
   {
-    std::string error;
+    std::string pb_buf;
+    std::unique_ptr<XNode> xml;
+    switch (target) {
+      case StatsFormat::kProtobuf:
+        if (!ProfileStatsProto::Serialize(*this, pb_buf)) {
+          return false;
+        }
+        break;
+      case StatsFormat::kXml:
+      case StatsFormat::kXmlGz:
+        xml.reset(SaveStatsXmlCreateNode());
+        break;
+    }
+
     RageFile f;
     if (!f.Open(fn, RageFile::WRITE)) {
       LuaHelpers::ReportScriptErrorFmt(
@@ -1533,40 +1617,45 @@ bool Profile::SaveStatsXmlToDir(std::string dir, bool sign_data) const {
       return false;
     }
 
-    if (g_bProfileDataCompress) {
-      RageFileObjGzip gzip(&f);
-      gzip.Start();
-      if (!XmlFileUtil::SaveToFile(xml.get(), gzip, "", false)) {
-        return false;
+    switch (target) {
+      case StatsFormat::kProtobuf:
+        if (f.Write(pb_buf) != static_cast<int>(pb_buf.size())) {
+          return false;
+        }
+        break;
+      case StatsFormat::kXmlGz: {
+        RageFileObjGzip gzip(&f);
+        gzip.Start();
+        if (!XmlFileUtil::SaveToFile(xml.get(), gzip, "", false)) {
+          return false;
+        }
+        if (gzip.Finish() == -1) {
+          return false;
+        }
+        break;
       }
-
-      if (gzip.Finish() == -1) {
-        return false;
-      }
-
-      /* After successfully saving STATS_XML_GZ, remove any stray STATS_XML. */
-      if (FILEMAN->IsAFile(dir + STATS_XML)) {
-        FILEMAN->Remove(dir + STATS_XML);
-      }
-    } else {
-      if (!XmlFileUtil::SaveToFile(xml.get(), f, "", false)) {
-        return false;
-      }
-
-      /* After successfully saving STATS_XML, remove any stray STATS_XML_GZ. */
-      if (FILEMAN->IsAFile(dir + STATS_XML_GZ)) {
-        FILEMAN->Remove(dir + STATS_XML_GZ);
-      }
+      case StatsFormat::kXml:
+        if (!XmlFileUtil::SaveToFile(xml.get(), f, "", false)) {
+          return false;
+        }
+        break;
     }
+
+    if (f.Flush() != 0) {
+      return false;
+    }
+    f.Close();
   }
 
+  RemoveAlternateStatsFiles(dir, target);
+
   if (sign_data) {
-    std::string stats_xml_sig_file = fn + SIGNATURE_APPEND;
-    CryptManager::SignFileToFile(fn, stats_xml_sig_file);
+    std::string stats_sig_file = fn + SIGNATURE_APPEND;
+    CryptManager::SignFileToFile(fn, stats_sig_file);
 
     // Save the "don't share" file
     std::string dont_share_file = dir + DONT_SHARE_SIG;
-    CryptManager::SignFileToFile(stats_xml_sig_file, dont_share_file);
+    CryptManager::SignFileToFile(stats_sig_file, dont_share_file);
   }
 
   return true;
@@ -2612,17 +2701,9 @@ XNode* Profile::SaveCoinDataCreateNode() const {
 }
 
 void Profile::MoveBackupToDir(std::string from_dir, std::string to_dir) {
-  std::string stats_file;
-  std::string old_stats_file;
-  if (FILEMAN->IsAFile(from_dir + STATS_XML)) {
-    stats_file = STATS_XML;
-    old_stats_file = STATS_XML_GZ;
-  } else if (FILEMAN->IsAFile(from_dir + STATS_XML_GZ)) {
-    stats_file = STATS_XML_GZ;
-    old_stats_file = STATS_XML;
-  }
-
-  if (!stats_file.empty()) {
+  const std::optional<StatsFormat> format = FindStatsFormat(from_dir);
+  if (format.has_value()) {
+    const std::string& stats_file = StatsFileName(*format);
     bool backup_complete =
         FILEMAN->Move(from_dir + stats_file, to_dir + stats_file);
     const std::string signature_file = stats_file + SIGNATURE_APPEND;
@@ -2636,8 +2717,7 @@ void Profile::MoveBackupToDir(std::string from_dir, std::string to_dir) {
     // after the new backup succeeds.
     // Otherwise the wrong backup file might be loaded if LastGood gets used.
     if (backup_complete) {
-      FILEMAN->Remove(to_dir + old_stats_file);
-      FILEMAN->Remove(to_dir + old_stats_file + SIGNATURE_APPEND);
+      RemoveAlternateStatsFiles(to_dir, *format);
     }
   }
 

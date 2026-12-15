@@ -2,6 +2,7 @@
 #define STYLEUTIL_H
 
 #include <string>
+#include <utility>
 
 class Style;
 class Song;
@@ -19,6 +20,12 @@ class StyleID {
 
   XNode* CreateNode() const;
   void LoadFromNode(const XNode* node);
+  void FromData(std::string game, std::string style) {
+    game_ = std::move(game);
+    style_ = std::move(style);
+  }
+  const std::string& GetGame() const { return game_; }
+  const std::string& GetStyle() const { return style_; }
   bool IsValid() const;
 };
 

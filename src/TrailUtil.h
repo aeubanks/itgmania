@@ -39,6 +39,12 @@ class TrailID {
 
   XNode* CreateNode() const;
   void LoadFromNode(const XNode* node);
+  void FromData(StepsType st, CourseDifficulty cd) {
+    st_ = st;
+    cd_ = cd;
+  }
+  StepsType GetStepsType() const { return st_; }
+  CourseDifficulty GetCourseDifficulty() const { return cd_; }
   bool IsValid() const;
   static void Invalidate(Song* stale_song);
 };

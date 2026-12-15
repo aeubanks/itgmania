@@ -273,24 +273,37 @@ XNode* StepsID::CreateNode() const {
   return node;
 }
 
+void StepsID::FromData(
+    StepsType st, Difficulty dc, std::string description, unsigned hash) {
+  st_ = st;
+  dc_ = dc;
+  if (dc_ == Difficulty_Edit) {
+    description_ = std::move(description);
+    hash_ = hash;
+  } else {
+    description_.clear();
+    hash_ = 0;
+  }
+}
+
 void StepsID::LoadFromNode(const XNode* node) {
   ASSERT(node->GetName() == "Steps");
 
   std::string temp;
 
   node->GetAttrValue("StepsType", temp);
-  st_ = GAMEMAN->StringToStepsType(temp);
+  StepsType st = GAMEMAN->StringToStepsType(temp);
 
   node->GetAttrValue("Difficulty", temp);
-  dc_ = StringToDifficulty(temp);
+  Difficulty dc = StringToDifficulty(temp);
 
-  if (dc_ == Difficulty_Edit) {
-    node->GetAttrValue("Description", description_);
-    node->GetAttrValue("Hash", hash_);
-  } else {
-    description_ = "";
-    hash_ = 0;
+  std::string description;
+  unsigned hash = 0;
+  if (dc == Difficulty_Edit) {
+    node->GetAttrValue("Description", description);
+    node->GetAttrValue("Hash", hash);
   }
+  FromData(st, dc, std::move(description), hash);
 }
 
 std::string StepsID::ToString() const {

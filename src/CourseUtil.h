@@ -85,6 +85,7 @@ class CourseID {
   void FromCourse(const Course* p);
   Course* ToCourse() const;
   const std::string& GetPath() const { return path_; }
+  const std::string& GetFullTitle() const { return full_title_; }
   bool operator<(const CourseID& other) const {
     if (path_ != other.path_) {
       return path_ < other.path_;
@@ -94,6 +95,7 @@ class CourseID {
 
   XNode* CreateNode() const;
   void LoadFromNode(const XNode* node);
+  void FromData(std::string path, std::string full_title);
   void FromPath(std::string path) { path_ = path; }
   bool IsValid() const;
 

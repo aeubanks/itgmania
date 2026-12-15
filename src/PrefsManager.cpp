@@ -283,6 +283,7 @@ PrefsManager::PrefsManager()
       anisotropic_filtering_("AnisotropicFiltering", false),
 
       sign_profile_data_("SignProfileData", false),
+      profile_data_protobuf_("ProfileDataProtobuf", false),
       profile_sort_order_("ProfileSortOrder", ProfileSortOrder_Priority),
       profile_sort_order_ascending_("ProfileSortOrderAscending", true),
       course_sort_order_("CourseSortOrder", COURSE_SORT_SONGS),

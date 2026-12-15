@@ -584,19 +584,29 @@ XNode* CourseID::CreateNode() const {
   return node;
 }
 
+void CourseID::FromData(std::string path, std::string full_title) {
+  if (!path.empty()) {
+    // HACK for backwards compatibility: /AdditionalCourses has been merged into
+    // /Courses
+    if (Left(path, 18) == "AdditionalCourses/") {
+      path.replace(0, 18, "Courses/");
+    }
+    path_ = std::move(path);
+    full_title_.clear();
+  } else {
+    path_.clear();
+    full_title_ = std::move(full_title);
+  }
+}
+
 void CourseID::LoadFromNode(const XNode* node) {
   ASSERT(node->GetName() == "Course");
-  full_title_ = std::string();
-  path_ = std::string();
-  if (!node->GetAttrValue("Path", path_)) {
-    node->GetAttrValue("FullTitle", full_title_);
+  std::string path;
+  std::string full_title;
+  if (!node->GetAttrValue("Path", path)) {
+    node->GetAttrValue("FullTitle", full_title);
   }
-
-  // HACK for backwards compatibility: /AdditionalCourses has been merged into
-  // /Courses
-  if (Left(path_, 18) == "AdditionalCourses/") {
-    path_.replace(0, 18, "Courses/");
-  }
+  FromData(std::move(path), std::move(full_title));
 }
 
 bool CourseID::IsValid() const {

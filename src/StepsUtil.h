@@ -209,11 +209,15 @@ class StepsID {
 
   XNode* CreateNode() const;
   void LoadFromNode(const XNode* node);
+  void FromData(
+      StepsType st, Difficulty dc, std::string description, unsigned hash);
   std::string ToString() const;
   bool IsValid() const;
 
   StepsType GetStepsType() const { return st_; }
   Difficulty GetDifficulty() const { return dc_; }
+  const std::string& GetDescription() const { return description_; }
+  unsigned GetHash() const { return hash_; }
 };
 
 #endif

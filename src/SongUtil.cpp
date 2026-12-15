@@ -1434,15 +1434,20 @@ XNode* SongID::CreateNode() const {
   return node;
 }
 
-void SongID::LoadFromNode(const XNode* node) {
-  ASSERT(node->GetName() == "Song");
-  node->GetAttrValue("Dir", dir_);
-
+void SongID::FromData(std::string dir) {
   // HACK for backwards compatibility: /AdditionalSongs has been merged into
   // /Songs
-  if (Left(dir_, 16) == "AdditionalSongs/") {
-    dir_.replace(0, 16, "Songs/");
+  if (Left(dir, 16) == "AdditionalSongs/") {
+    dir.replace(0, 16, "Songs/");
   }
+  dir_ = std::move(dir);
+}
+
+void SongID::LoadFromNode(const XNode* node) {
+  ASSERT(node->GetName() == "Song");
+  std::string dir = dir_;
+  node->GetAttrValue("Dir", dir);
+  FromData(std::move(dir));
 }
 
 std::string SongID::ToString() const { return dir_; }

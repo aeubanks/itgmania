@@ -28,6 +28,7 @@ struct lua_State;
 class Character;
 
 // Current file versions
+extern const std::string STATS_PB;
 extern const std::string STATS_XML;
 
 /**
@@ -456,7 +457,7 @@ class Profile {
 
   void SaveTypeToDir(std::string dir) const;
   void SaveEditableDataToDir(std::string dir) const;
-  bool SaveStatsXmlToDir(std::string dir, bool sign_data) const;
+  bool SaveStatsToDir(std::string dir, bool sign_data) const;
   XNode* SaveStatsXmlCreateNode() const;
   XNode* SaveGeneralDataCreateNode() const;
   XNode* SaveSongScoresCreateNode() const;
