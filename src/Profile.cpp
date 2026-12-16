@@ -1119,12 +1119,13 @@ bool Profile::HandleStatsPrefixChange(std::string dir, bool require_signature) {
   int total_gameplay_seconds = total_gameplay_seconds_;
   float total_calories_burned = total_calories_burned_;
   LuaTable user_table = user_table_;
-  bool need_to_create_file = false;
-  if (IsAFile(dir + PROFILEMAN->GetStatsPrefix() + STATS_XML)) {
-    LoadAllFromDir(dir, require_signature);
+  bool ok = true;
+  const std::string prefix_dir = dir + PROFILEMAN->GetStatsPrefix();
+  if (IsAFile(prefix_dir + STATS_XML) || IsAFile(prefix_dir + STATS_XML_GZ)) {
+    ProfileLoadResult res = LoadAllFromDir(dir, require_signature);
+    ok = (res != ProfileLoadResult_FailedTampered);
   } else {
     ClearStats();
-    need_to_create_file = true;
   }
   display_name_ = display_name;
   character_id_ = character_id;
@@ -1148,11 +1149,8 @@ bool Profile::HandleStatsPrefixChange(std::string dir, bool require_signature) {
   total_gameplay_seconds_ = total_gameplay_seconds;
   total_calories_burned_ = total_calories_burned;
   user_table_ = user_table;
-  if (need_to_create_file) {
-    return SaveAllToDir(dir, require_signature);
-  }
 
-  return true;
+  return ok;
 }
 
 ProfileLoadResult Profile::LoadAllFromDir(
