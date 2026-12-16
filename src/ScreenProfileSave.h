@@ -11,6 +11,9 @@ class ScreenProfileSave : public ScreenWithMenuElements {
   void Continue();
 
   virtual void PushSelf(lua_State* L);
+
+ private:
+  bool continued_ = false;
 };
 
 #endif

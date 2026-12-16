@@ -9,11 +9,19 @@
 
 REGISTER_SCREEN_CLASS(ScreenProfileSave);
 
-void ScreenProfileSave::BeginScreen() { ScreenWithMenuElements::BeginScreen(); }
+void ScreenProfileSave::BeginScreen() {
+  continued_ = false;
+  ScreenWithMenuElements::BeginScreen();
+}
 
 bool ScreenProfileSave::Input(const InputEventPlus& input) { return false; }
 
 void ScreenProfileSave::Continue() {
+  if (continued_) {
+    return;
+  }
+  continued_ = true;
+
   GAMESTATE->SavePlayerProfiles();
   SCREENMAN->ZeroNextUpdate();
 
