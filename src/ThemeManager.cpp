@@ -484,57 +484,60 @@ void ThemeManager::ReloadSubscribers() {
   }
 }
 
+static void RunLuaScriptsInDir(
+    const std::string& script_dir, const std::string& mask) {
+  std::vector<std::string> element_paths;
+  // get files from directories
+  std::vector<std::string> element_child_paths;
+  std::vector<std::string> array_script_dirs;
+  GetDirListing(script_dir + "Scripts/*", array_script_dirs, true);
+  SortRStringArray(array_script_dirs);
+  StripCvsAndSvn(array_script_dirs);
+  StripMacResourceForks(array_script_dirs);
+  for (const std::string& script_dir_name :
+       array_script_dirs)  // foreach dir in /Scripts/
+  {
+    // Find all Lua files in this directory, add them to asElementPaths
+    GetDirListing(
+        script_dir + "Scripts/" + script_dir_name + "/" + mask,
+        element_child_paths, false, true);
+    for (unsigned i = 0; i < element_child_paths.size(); ++i) {
+      // push these Lua files into the main element paths
+      const std::string& path = element_child_paths[i];
+      element_paths.push_back(path);
+    }
+  }
+
+  // get regular Lua files
+  GetDirListing(script_dir + "Scripts/" + mask, element_paths, false, true);
+
+  // load Lua files
+  for (unsigned i = 0; i < element_paths.size(); ++i) {
+    const std::string& path = element_paths[i];
+    LOG->Trace("Loading \"%s\" ...", path.c_str());
+    LuaHelpers::RunScriptFile(path);
+  }
+}
+
 void ThemeManager::RunLuaScripts(const std::string& mask, bool use_theme_dir) {
+  if (!use_theme_dir) {
+    RunLuaScriptsInDir("/", mask);
+    return;
+  }
+
   /* Run all script files with the given mask in Lua for all themes.  Start
    * from the deepest fallback theme and work outwards. */
 
   /* TODO: verify whether this final check is necessary. */
   const std::string cur_theme_name = cur_theme_name_;
 
-  std::deque<Theme>::const_iterator iter = g_vThemes.end();
-  do {
-    --iter;
-
-    /* HACK: pretend to be the theme these are under by setting m_sCurThemeName
+  for (auto iter = g_vThemes.rbegin(); iter != g_vThemes.rend(); ++iter) {
+    /* HACK: pretend to be the theme these are under by setting cur_theme_name_
      * to the name of the theme whose scripts are currently running; if those
      * scripts call GetThemeName(), it'll return the theme the script is in. */
-
     cur_theme_name_ = iter->theme_name_;
-    const std::string& script_dir =
-        use_theme_dir ? GetThemeDirFromName(cur_theme_name_) : std::string("/");
-
-    std::vector<std::string> element_paths;
-    // get files from directories
-    std::vector<std::string> element_child_paths;
-    std::vector<std::string> array_script_dirs;
-    GetDirListing(script_dir + "Scripts/*", array_script_dirs, true);
-    SortRStringArray(array_script_dirs);
-    StripCvsAndSvn(array_script_dirs);
-    StripMacResourceForks(array_script_dirs);
-    for (const std::string& script_dir_name :
-         array_script_dirs)  // foreach dir in /Scripts/
-    {
-      // Find all Lua files in this directory, add them to asElementPaths
-      GetDirListing(
-          script_dir + "Scripts/" + script_dir_name + "/" + mask,
-          element_child_paths, false, true);
-      for (unsigned i = 0; i < element_child_paths.size(); ++i) {
-        // push these Lua files into the main element paths
-        const std::string& path = element_child_paths[i];
-        element_paths.push_back(path);
-      }
-    }
-
-    // get regular Lua files
-    GetDirListing(script_dir + "Scripts/" + mask, element_paths, false, true);
-
-    // load Lua files
-    for (unsigned i = 0; i < element_paths.size(); ++i) {
-      const std::string& path = element_paths[i];
-      LOG->Trace("Loading \"%s\" ...", path.c_str());
-      LuaHelpers::RunScriptFile(path);
-    }
-  } while (iter != g_vThemes.begin());
+    RunLuaScriptsInDir(GetThemeDirFromName(cur_theme_name_), mask);
+  }
 
   /* TODO: verify whether this final check is necessary. */
   if (cur_theme_name != cur_theme_name_) {
