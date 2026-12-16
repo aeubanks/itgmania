@@ -308,6 +308,8 @@ void Sprite::SetTexture(RageTexture* texture) {
   if (texture_ != texture) {
     UnloadTexture();
     texture_ = texture;
+  } else {
+    TEXTUREMAN->UnloadTexture(texture_);
   }
 
   ASSERT(texture_->GetTextureWidth() >= 0);
@@ -331,12 +333,7 @@ void Sprite::SetTexture(RageTexture* texture) {
 void Sprite::LoadFromTexture(RageTextureID id) {
   // LOG->Trace( "Sprite::LoadFromTexture( %s )", ID.filename.c_str() );
 
-  RageTexture* texture = nullptr;
-  if (texture_ && texture_->GetID() == id) {
-    texture = texture_;
-  } else {
-    texture = TEXTUREMAN->LoadTexture(id);
-  }
+  RageTexture* texture = TEXTUREMAN->LoadTexture(id);
 
   if (ActorUtil::GetFileType(id.filename_) == FT_Movie) {
     decode_movie_ = true;

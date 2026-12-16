@@ -115,19 +115,12 @@ void ActorMultiVertex::LoadFromNode(const XNode* node) {
 }
 
 void ActorMultiVertex::SetTexture(RageTexture* texture) {
-  if (texture_ != texture) {
-    UnloadTexture();
-    texture_ = texture;
-  }
+  UnloadTexture();
+  texture_ = texture;
 }
 
 void ActorMultiVertex::LoadFromTexture(RageTextureID id) {
-  RageTexture* texture = nullptr;
-  if (texture_ && texture_->GetID() == id) {
-    return;
-  }
-  texture = TEXTUREMAN->LoadTexture(id);
-  SetTexture(texture);
+  SetTexture(TEXTUREMAN->LoadTexture(id));
 }
 
 void ActorMultiVertex::UnloadTexture() {
