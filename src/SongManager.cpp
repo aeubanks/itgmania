@@ -646,6 +646,9 @@ void SongManager::LoadSongDir(
     threads[i].join();
   }
 
+  std::vector<std::string> group_banners_to_cache;
+  std::unordered_set<std::string> seen_group_banners;
+
   // Mostly unchanged group finalizing work.
   for (const auto& [group_dir_name, array_song_dirs] :
        map_group_song_dirs)  // foreach dir in /Songs/
@@ -676,12 +679,43 @@ void SongManager::LoadSongDir(
       // Add this group to the group array.
       AddGroup(dir, group_dir_name, group);
 
-      // Cache and load the group banner. (and background if it has one -aj)
-      IMAGECACHE->CacheImage("Banner", GetSongGroupBannerPath(group_dir_name));
+      std::string banner_path = GetSongGroupBannerPath(group_dir_name);
+      if (!banner_path.empty() &&
+          seen_group_banners.insert(banner_path).second) {
+        group_banners_to_cache.push_back(std::move(banner_path));
+      }
     }
 
     // Load the group sym links (if any)
     LoadGroupSymLinks(dir, group_dir_name);
+  }
+
+  if (!group_banners_to_cache.empty() &&
+      (PREFSMAN->image_cache_ == IMGCACHE_LOW_RES_PRELOAD ||
+       PREFSMAN->image_cache_ == IMGCACHE_LOW_RES_LOAD_ON_DEMAND)) {
+    const int banner_thread_count = std::min<int>(
+        thread_count, static_cast<int>(group_banners_to_cache.size()));
+    std::atomic<size_t> next_banner_index{0};
+    auto cache_banner_fn = [&group_banners_to_cache, &next_banner_index]() {
+      while (true) {
+        const size_t index =
+            next_banner_index.fetch_add(1, std::memory_order_relaxed);
+        if (index >= group_banners_to_cache.size()) {
+          return;
+        }
+        IMAGECACHE->CacheImage("Banner", group_banners_to_cache[index]);
+      }
+    };
+
+    std::vector<std::thread> banner_threads;
+    banner_threads.reserve(banner_thread_count - 1);
+    for (int i = 1; i < banner_thread_count; ++i) {
+      banner_threads.emplace_back(cache_banner_fn);
+    }
+    cache_banner_fn();
+    for (std::thread& t : banner_threads) {
+      t.join();
+    }
   }
 
   if (ld) {
