@@ -8,7 +8,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <map>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "FontCharAliases.h"
@@ -285,8 +287,10 @@ Font::Font()
     : ref_count_(1),
       path_(""),
       pages_(),
+      imported_fonts_(),
       default_(nullptr),
       char_to_glyph_(),
+      char_to_glyph_cache_(),
       right_to_left_(false),
       distance_field_(false),
       // strokes aren't shown by default, hence the Color.
@@ -296,45 +300,46 @@ Font::~Font() { Unload(); }
 
 void Font::Unload() {
   // LOG->Trace("Font:Unload '%s'",path.c_str());
-  for (unsigned i = 0; i < pages_.size(); ++i) {
-    delete pages_[i];
-  }
-  pages_.clear();
-
   char_to_glyph_.clear();
+  ZERO(char_to_glyph_cache_);
   default_ = nullptr;
+
+  pages_.clear();
+  imported_fonts_.clear();
 
   /* Don't clear the refcount. We've unloaded, but that doesn't mean things
    * aren't still pointing to us. */
 }
 
-void Font::AddPage(FontPage* page) {
-  pages_.push_back(page);
+void Font::AddPage(std::unique_ptr<FontPage> page) {
+  const FontPage* page_ptr = page.get();
+  pages_.push_back(std::move(page));
 
   for (std::map<wchar_t, int>::const_iterator it =
-           page->char_to_glyph_no_.begin();
-       it != page->char_to_glyph_no_.end(); ++it) {
-    char_to_glyph_[it->first] = &page->glyphs_[it->second];
+           page_ptr->char_to_glyph_no_.begin();
+       it != page_ptr->char_to_glyph_no_.end(); ++it) {
+    char_to_glyph_[it->first] = &page_ptr->glyphs_[it->second];
   }
 }
 
-void Font::MergeFont(Font& f) {
+void Font::MergeFont(const std::shared_ptr<const Font>& f) {
   /* If we don't have a font page yet, and f does, grab the default font
    * page.  It'll usually be overridden later on by one of our own font
    * pages; this will be used only if we don't have any font pages at
    * all. */
   if (default_ == nullptr) {
-    default_ = f.default_;
+    default_ = f->default_;
   }
 
-  for (std::map<wchar_t, glyph*>::iterator it = f.char_to_glyph_.begin();
-       it != f.char_to_glyph_.end(); ++it) {
-    char_to_glyph_[it->first] = it->second;
+  if (char_to_glyph_.empty()) {
+    char_to_glyph_ = f->char_to_glyph_;
+  } else {
+    for (const auto& entry : f->char_to_glyph_) {
+      char_to_glyph_[entry.first] = entry.second;
+    }
   }
 
-  pages_.insert(pages_.end(), f.pages_.begin(), f.pages_.end());
-
-  f.pages_.clear();
+  imported_fonts_.push_back(f);
 }
 
 const glyph& Font::GetGlyph(wchar_t c) const {
@@ -364,7 +369,7 @@ const glyph& Font::GetGlyph(wchar_t c) const {
   }
 
   // Try the regular character.
-  std::map<wchar_t, glyph*>::const_iterator it = char_to_glyph_.find(c);
+  std::map<wchar_t, const glyph*>::const_iterator it = char_to_glyph_.find(c);
 
   // If that's missing, use the default glyph.
   if (it == char_to_glyph_.end()) {
@@ -380,7 +385,7 @@ const glyph& Font::GetGlyph(wchar_t c) const {
 }
 
 bool Font::FontCompleteForString(const std::wstring& str) const {
-  std::map<wchar_t, glyph*>::const_iterator map_default =
+  std::map<wchar_t, const glyph*>::const_iterator map_default =
       char_to_glyph_.find(FONT_DEFAULT_GLYPH);
   if (map_default == char_to_glyph_.end()) {
     RageException::Throw(
@@ -401,7 +406,7 @@ void Font::CapsOnly() {
   /* For each uppercase character that we have a mapping for, add
    * a lowercase one. */
   for (char c = 'A'; c <= 'Z'; ++c) {
-    std::map<wchar_t, glyph*>::const_iterator it = char_to_glyph_.find(c);
+    std::map<wchar_t, const glyph*>::const_iterator it = char_to_glyph_.find(c);
 
     if (it == char_to_glyph_.end()) {
       continue;
@@ -411,7 +416,7 @@ void Font::CapsOnly() {
   }
 }
 
-void Font::SetDefaultGlyph(FontPage* page) {
+void Font::SetDefaultGlyph(const FontPage* page) {
   ASSERT(page != nullptr);
   if (page->glyphs_.empty()) {
     LuaHelpers::ReportScriptErrorFmt(
@@ -732,6 +737,19 @@ std::string FontPageSettings::MapRange(
 
 static std::vector<std::string> LoadStack;
 
+static bool ReportIfOnLoadStack(const std::string& ini_path) {
+  for (const std::string& loaded_path : LoadStack) {
+    if (loaded_path == ini_path) {
+      std::string str = join("\n", LoadStack);
+      str += "\nCurrent font: " + ini_path;
+      LuaHelpers::ReportScriptErrorFmt(
+          "Font import recursion detected\n%s", str.c_str());
+      return true;
+    }
+  }
+  return false;
+}
+
 /* A font set is a set of files, eg:
  *
  * Normal 16x16.png
@@ -760,14 +778,8 @@ void Font::Load(const std::string& ini_path, std::string chars) {
   // LOG->Trace( "Font: Loading new font '%s'",sIniPath.c_str());
 
   // Check for recursion (recursive imports).
-  for (unsigned i = 0; i < LoadStack.size(); ++i) {
-    if (LoadStack[i] == ini_path) {
-      std::string str = join("\n", LoadStack);
-      str += "\nCurrent font: " + ini_path;
-      LuaHelpers::ReportScriptErrorFmt(
-          "Font import recursion detected\n%s", str.c_str());
-      return;
-    }
+  if (ReportIfOnLoadStack(ini_path)) {
+    return;
   }
   LoadStack.push_back(ini_path);
 
@@ -832,9 +844,13 @@ void Font::Load(const std::string& ini_path, std::string chars) {
         continue;
       }
 
-      Font subfont;
-      subfont.Load(path, "");
-      MergeFont(subfont);
+      if (ReportIfOnLoadStack(path)) {
+        continue;
+      }
+
+      if (auto subfont = FONT->LoadImportedFont(path)) {
+        MergeFont(subfont);
+      }
     }
   }
 
@@ -850,8 +866,7 @@ void Font::Load(const std::string& ini_path, std::string chars) {
       continue;
     }
 
-    // Create this down here so it doesn't leak if the continue gets triggered.
-    FontPage* page = new FontPage;
+    auto page = std::make_unique<FontPage>();
 
     // Load settings for this page from the INI.
     FontPageSettings cfg;
@@ -882,12 +897,13 @@ void Font::Load(const std::string& ini_path, std::string chars) {
     //			TexturePaths[i].c_str(), sPagename.c_str(),
     //			sFontOrTextureFilePath.c_str(),
     // pPage->m_iCharToGlyphNo.size() );
-    AddPage(page);
+    const FontPage* page_ptr = page.get();
+    AddPage(std::move(page));
 
     /* If this is the first font loaded, or it's called "main", this page's
      * properties become the font's properties. */
     if (i == 0 || pagename == "main") {
-      SetDefaultGlyph(page);
+      SetDefaultGlyph(page_ptr);
     }
   }
 
@@ -905,7 +921,7 @@ void Font::Load(const std::string& ini_path, std::string chars) {
   if (LoadStack.empty()) {
     // Cache ASCII glyphs.
     ZERO(char_to_glyph_cache_);
-    std::map<wchar_t, glyph*>::iterator it;
+    std::map<wchar_t, const glyph*>::const_iterator it;
     for (it = char_to_glyph_.begin(); it != char_to_glyph_.end(); ++it) {
       if (it->first < (int)ARRAYLEN(char_to_glyph_cache_)) {
         char_to_glyph_cache_[it->first] = it->second;

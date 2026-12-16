@@ -3,7 +3,10 @@
 #ifndef FONTMANAGER_H
 #define FONTMANAGER_H
 
+#include <map>
+#include <memory>
 #include <string>
+#include <utility>
 
 class Font;
 struct Game;
@@ -18,6 +21,15 @@ class FontManager {
   Font* CopyFont(Font* font);
   void UnloadFont(Font* fp);
   // void PruneFonts();
+
+ private:
+  friend class Font;
+
+  std::shared_ptr<const Font> LoadImportedFont(const std::string& ini_path);
+
+  using FontName = std::pair<std::string, std::string>;
+  std::map<FontName, Font*> fonts_;
+  std::map<std::string, std::weak_ptr<const Font>> imported_fonts_;
 };
 
 extern FontManager* FONT;  // global and accessible from anywhere in our program

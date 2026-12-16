@@ -1,6 +1,7 @@
 #include "FontManager.h"
 
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -13,15 +14,11 @@
 FontManager* FONT =
     nullptr;  // global and accessible from anywhere in our program
 
-// map from file name to a texture holder
-typedef std::pair<std::string, std::string> FontName;
-static std::map<FontName, Font*> g_mapPathToFont;
-
 FontManager::FontManager() {}
 
 FontManager::~FontManager() {
-  for (std::map<FontName, Font*>::iterator i = g_mapPathToFont.begin();
-       i != g_mapPathToFont.end(); ++i) {
+  for (std::map<FontName, Font*>::iterator i = fonts_.begin();
+       i != fonts_.end(); ++i) {
     const FontName& fn = i->first;
     Font* font = i->second;
     if (font->ref_count_ > 0) {
@@ -31,6 +28,8 @@ FontManager::~FontManager() {
     }
     delete font;
   }
+  fonts_.clear();
+  imported_fonts_.clear();
 }
 
 Font* FontManager::LoadFont(
@@ -44,8 +43,8 @@ Font* FontManager::LoadFont(
   CHECKPOINT_M(ssprintf(
       "FontManager::LoadFont(%s).", font_or_texture_file_path.c_str()));
   const FontName new_name(font_or_texture_file_path, chars);
-  std::map<FontName, Font*>::iterator p = g_mapPathToFont.find(new_name);
-  if (p != g_mapPathToFont.end()) {
+  std::map<FontName, Font*>::iterator p = fonts_.find(new_name);
+  if (p != fonts_.end()) {
     font = p->second;
     font->ref_count_++;
     return font;
@@ -53,8 +52,29 @@ Font* FontManager::LoadFont(
 
   Font* f = new Font;
   f->Load(font_or_texture_file_path, chars);
-  g_mapPathToFont[new_name] = f;
+  fonts_[new_name] = f;
   return f;
+}
+
+std::shared_ptr<const Font> FontManager::LoadImportedFont(
+    const std::string& ini_path) {
+  auto it = imported_fonts_.find(ini_path);
+  if (it != imported_fonts_.end()) {
+    if (std::shared_ptr<const Font> existing = it->second.lock()) {
+      return existing;
+    }
+    imported_fonts_.erase(it);
+  }
+
+  auto subfont = std::make_shared<Font>();
+  subfont->Load(ini_path, "");
+  if (subfont->char_to_glyph_.empty() && subfont->pages_.empty() &&
+      subfont->imported_fonts_.empty()) {
+    return nullptr;
+  }
+
+  imported_fonts_[ini_path] = subfont;
+  return subfont;
 }
 
 Font* FontManager::CopyFont(Font* font) {
@@ -65,8 +85,8 @@ Font* FontManager::CopyFont(Font* font) {
 void FontManager::UnloadFont(Font* fp) {
   CHECKPOINT_M(ssprintf("FontManager::UnloadFont(%s).", fp->path_.c_str()));
 
-  for (std::map<FontName, Font*>::iterator i = g_mapPathToFont.begin();
-       i != g_mapPathToFont.end(); ++i) {
+  for (std::map<FontName, Font*>::iterator i = fonts_.begin();
+       i != fonts_.end(); ++i) {
     if (i->second != fp) {
       continue;
     }
@@ -77,8 +97,8 @@ void FontManager::UnloadFont(Font* fp) {
     i->second->ref_count_--;
 
     if (fp->ref_count_ == 0) {
-      delete i->second;          // free the texture
-      g_mapPathToFont.erase(i);  // and remove the key in the map
+      delete i->second;  // free the texture
+      fonts_.erase(i);   // and remove the key in the map
     }
     return;
   }

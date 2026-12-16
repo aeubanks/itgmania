@@ -5,12 +5,14 @@
 
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "RageTexture.h"
 #include "RageTypes.h"
 
+class FontManager;
 class FontPage;
 class RageTexture;
 class IniFile;
@@ -160,28 +162,12 @@ class Font {
 
   bool FontCompleteForString(const std::wstring& str) const;
 
-  /**
-   * @brief Add a FontPage to this font.
-   * @param fp the FontPage to be added.
-   */
-  void AddPage(FontPage* fp);
-
-  /**
-   * @brief Steal all of a font's pages.
-   * @param f the font whose pages we are stealing. */
-  void MergeFont(Font& f);
-
   void Load(const std::string& font_or_texture_file_path, std::string chars);
   void Unload();
-
-  // Load font-wide settings.
-  void CapsOnly();
 
   int GetHeight() const { return default_->height_; }
   int GetCenter() const { return default_->GetCenter(); }
   int GetLineSpacing() const { return default_->line_spacing_; }
-
-  void SetDefaultGlyph(FontPage* page);
 
   bool IsRightToLeft() const { return right_to_left_; };
   bool IsDistanceField() const { return distance_field_; };
@@ -190,21 +176,30 @@ class Font {
   };
 
  private:
-  /** @brief List of pages and fonts that we use (and are responsible for
-   * freeing). */
-  std::vector<FontPage*> pages_;
+  friend class FontManager;
+
+  void AddPage(std::unique_ptr<FontPage> fp);
+  void MergeFont(const std::shared_ptr<const Font>& f);
+  void CapsOnly();
+  void SetDefaultGlyph(const FontPage* page);
+
+  /** @brief List of pages directly owned by this font. */
+  std::vector<std::unique_ptr<FontPage>> pages_;
+
+  /** @brief Shared subfonts imported by this font. */
+  std::vector<std::shared_ptr<const Font>> imported_fonts_;
 
   /**
    * @brief This is the primary fontpage of this font.
    *
    * The font-wide height, center, etc. is pulled from it.
-   * (This is one of pages[].) */
-  FontPage* default_;
+   * (Owned by pages_ or an entry in imported_fonts_.) */
+  const FontPage* default_;
 
   /** @brief Map from characters to glyphs. */
-  std::map<wchar_t, glyph*> char_to_glyph_;
-  /** @brief Each glyph is part of one of the pages[]. */
-  glyph* char_to_glyph_cache_[128];
+  std::map<wchar_t, const glyph*> char_to_glyph_;
+  /** @brief Each glyph is owned by pages_ or an entry in imported_fonts_. */
+  const glyph* char_to_glyph_cache_[128];
 
   /**
    * @brief True for Hebrew, Arabic, Urdu fonts.
