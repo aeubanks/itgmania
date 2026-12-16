@@ -277,8 +277,8 @@ RageFileObjDirect::RageFileObjDirect(
   }
 }
 
-namespace {
 #if !defined(_WIN32)
+namespace {
 bool FlushDir(std::string path, std::string& error) {
   /* Wait for the directory to be flushed. */
   int dirfd = open(path.c_str(), O_RDONLY);
@@ -296,12 +296,8 @@ bool FlushDir(std::string path, std::string& error) {
   close(dirfd);
   return true;
 }
-#else
-bool FlushDir(std::string /* sPath */, std::string& /* sError */) {
-  return true;
-}
-#endif
 }  // namespace
+#endif
 
 bool RageFileObjDirect::FinalFlush() {
   if (!(mode_ & RageFile::WRITE)) {
@@ -326,15 +322,6 @@ bool RageFileObjDirect::FinalFlush() {
     return false;
   }
 
-  std::string error;
-  if (!FlushDir(Dirname(path_), error)) {
-    WARN(ssprintf(
-        "Error synchronizing fsync(%s dir): %s", this->path_.c_str(),
-        error.c_str()));
-    SetError(error);
-    return false;
-  }
-
   return true;
 }
 
@@ -350,7 +337,22 @@ RageFileObjDirect::~RageFileObjDirect() {
     }
   }
 
-  if (!(mode_ & RageFile::WRITE) || (mode_ & RageFile::STREAMED)) {
+  if (!(mode_ & RageFile::WRITE)) {
+    return;
+  }
+
+  if (mode_ & RageFile::STREAMED) {
+#if !defined(_WIN32)
+    if (!failed && (mode_ & RageFile::SLOW_FLUSH)) {
+      std::string error;
+      if (!FlushDir(Dirname(path_), error)) {
+        WARN(ssprintf(
+            "Error synchronizing fsync(%s dir): %s", this->path_.c_str(),
+            error.c_str()));
+        SetError(error);
+      }
+    }
+#endif
     return;
   }
 

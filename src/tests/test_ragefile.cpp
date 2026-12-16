@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "RageFile.h"
 #include "RageFileManager.h"
@@ -170,4 +172,38 @@ TEST_F(RageFileManagerCacheTest, ReadOpenExactCaseInsensitiveAndErrors) {
     RageFile in;
     EXPECT_FALSE(in.Open(std::string(kTestDir) + "MixedDir", RageFile::READ));
   }
+}
+
+TEST_F(RageFileManagerCacheTest, SlowFlushAtomicAndStreamedRoundTrip) {
+  const struct {
+    const char* name;
+    int mode;
+  } cases[] = {
+      {"atomic.txt", RageFile::WRITE | RageFile::SLOW_FLUSH},
+      {"streamed.txt",
+       RageFile::WRITE | RageFile::STREAMED | RageFile::SLOW_FLUSH},
+  };
+
+  for (const auto& c : cases) {
+    const std::string path = std::string(kTestDir) + c.name;
+    for (const std::string& content : {"initial", "updated-payload"}) {
+      {
+        RageFile out;
+        ASSERT_TRUE(out.Open(path, c.mode));
+        ASSERT_EQ(out.Write(content), static_cast<int>(content.size()));
+        out.Close();
+      }
+      RageFile in;
+      ASSERT_TRUE(in.Open(path, RageFile::READ));
+      std::string data;
+      ASSERT_EQ(in.Read(data), static_cast<int>(content.size()));
+      EXPECT_EQ(data, content);
+    }
+  }
+
+  FILEMAN->FlushDirCache(kTestDir);
+  std::vector<std::string> entries;
+  FILEMAN->GetDirListing(std::string(kTestDir) + "*", entries, false, false);
+  std::sort(entries.begin(), entries.end());
+  EXPECT_EQ(entries, (std::vector<std::string>{"atomic.txt", "streamed.txt"}));
 }
