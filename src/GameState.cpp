@@ -2082,12 +2082,11 @@ void GameState::GetRankingFeats(
         Steps* steps = song_and_steps[i].steps_;
 
         // Find Machine Records
-        {
-          HighScoreList& hsl =
-              PROFILEMAN->GetMachineProfile()->GetStepsHighScoreList(
-                  song, steps);
-          for (unsigned j = 0; j < hsl.high_scores_.size(); j++) {
-            HighScore& hs = hsl.high_scores_[j];
+        if (HighScoreList* hsl =
+                PROFILEMAN->GetMachineProfile()->FindStepsHighScoreList(
+                    song, steps)) {
+          for (unsigned j = 0; j < hsl->high_scores_.size(); j++) {
+            HighScore& hs = hsl->high_scores_[j];
 
             if (hs.GetName() != RANKING_TO_FILL_IN_MARKER[pn]) {
               continue;
@@ -2115,36 +2114,38 @@ void GameState::GetRankingFeats(
 
         // Find Personal Records
         if (prof && PROFILE_RECORD_FEATS) {
-          HighScoreList& hsl = prof->GetStepsHighScoreList(song, steps);
-          for (unsigned j = 0; j < hsl.high_scores_.size(); j++) {
-            HighScore& hs = hsl.high_scores_[j];
+          if (HighScoreList* hsl = prof->FindStepsHighScoreList(song, steps)) {
+            for (unsigned j = 0; j < hsl->high_scores_.size(); j++) {
+              HighScore& hs = hsl->high_scores_[j];
 
-            if (hs.GetName() != RANKING_TO_FILL_IN_MARKER[pn]) {
-              continue;
+              if (hs.GetName() != RANKING_TO_FILL_IN_MARKER[pn]) {
+                continue;
+              }
+
+              RankingFeat feat;
+              feat.song_ = song;
+              feat.steps_ = steps;
+              feat.type_ = RankingFeat::SONG;
+              feat.feat_ = ssprintf(
+                  "PR #%d in %s %s", j + 1,
+                  song->GetTranslitMainTitle().c_str(),
+                  DifficultyToString(steps->GetDifficulty()).c_str());
+              feat.string_to_fill_ = hs.GetNameMutable();
+              feat.grade_ = hs.GetGrade();
+              feat.percent_dp_ = hs.GetPercentDP();
+              feat.score_ = hs.GetScore();
+
+              // XXX: temporary hack
+              // Why is this here? -aj
+              if (song->HasBackground()) {
+                feat.banner_ = song->GetBackgroundPath();
+              }
+              //					if( pSong->HasBanner() )
+              //						feat.Banner =
+              // pSong->GetBannerPath();
+
+              feats_out.push_back(feat);
             }
-
-            RankingFeat feat;
-            feat.song_ = song;
-            feat.steps_ = steps;
-            feat.type_ = RankingFeat::SONG;
-            feat.feat_ = ssprintf(
-                "PR #%d in %s %s", j + 1, song->GetTranslitMainTitle().c_str(),
-                DifficultyToString(steps->GetDifficulty()).c_str());
-            feat.string_to_fill_ = hs.GetNameMutable();
-            feat.grade_ = hs.GetGrade();
-            feat.percent_dp_ = hs.GetPercentDP();
-            feat.score_ = hs.GetScore();
-
-            // XXX: temporary hack
-            // Why is this here? -aj
-            if (song->HasBackground()) {
-              feat.banner_ = song->GetBackgroundPath();
-            }
-            //					if( pSong->HasBanner() )
-            //						feat.Banner =
-            // pSong->GetBannerPath();
-
-            feats_out.push_back(feat);
           }
         }
       }
@@ -2217,11 +2218,11 @@ void GameState::GetRankingFeats(
       CourseDifficulty cd = trail->course_difficulty_;
 
       // Find Machine Records
-      {
-        Profile* profile = PROFILEMAN->GetMachineProfile();
-        HighScoreList& hsl = profile->GetCourseHighScoreList(course, trail);
-        for (unsigned i = 0; i < hsl.high_scores_.size(); i++) {
-          HighScore& hs = hsl.high_scores_[i];
+      if (HighScoreList* hsl =
+              PROFILEMAN->GetMachineProfile()->FindCourseHighScoreList(
+                  course, trail)) {
+        for (unsigned i = 0; i < hsl->high_scores_.size(); i++) {
+          HighScore& hs = hsl->high_scores_[i];
           if (hs.GetName() != RANKING_TO_FILL_IN_MARKER[pn]) {
             continue;
           }
@@ -2247,26 +2248,27 @@ void GameState::GetRankingFeats(
 
       // Find Personal Records
       if (PROFILE_RECORD_FEATS && PROFILEMAN->IsPersistentProfile(pn)) {
-        HighScoreList& hsl = prof->GetCourseHighScoreList(course, trail);
-        for (unsigned i = 0; i < hsl.high_scores_.size(); i++) {
-          HighScore& hs = hsl.high_scores_[i];
-          if (hs.GetName() != RANKING_TO_FILL_IN_MARKER[pn]) {
-            continue;
-          }
+        if (HighScoreList* hsl = prof->FindCourseHighScoreList(course, trail)) {
+          for (unsigned i = 0; i < hsl->high_scores_.size(); i++) {
+            HighScore& hs = hsl->high_scores_[i];
+            if (hs.GetName() != RANKING_TO_FILL_IN_MARKER[pn]) {
+              continue;
+            }
 
-          RankingFeat feat;
-          feat.type_ = RankingFeat::COURSE;
-          feat.course_ = course;
-          feat.feat_ = ssprintf(
-              "PR #%d in %s", i + 1, course->GetDisplayFullTitle().c_str());
-          feat.string_to_fill_ = hs.GetNameMutable();
-          feat.grade_ = Grade_NoData;
-          feat.score_ = hs.GetScore();
-          feat.percent_dp_ = hs.GetPercentDP();
-          if (course->HasBanner()) {
-            feat.banner_ = course->GetBannerPath();
+            RankingFeat feat;
+            feat.type_ = RankingFeat::COURSE;
+            feat.course_ = course;
+            feat.feat_ = ssprintf(
+                "PR #%d in %s", i + 1, course->GetDisplayFullTitle().c_str());
+            feat.string_to_fill_ = hs.GetNameMutable();
+            feat.grade_ = Grade_NoData;
+            feat.score_ = hs.GetScore();
+            feat.percent_dp_ = hs.GetPercentDP();
+            if (course->HasBanner()) {
+              feat.banner_ = course->GetBannerPath();
+            }
+            feats_out.push_back(feat);
           }
-          feats_out.push_back(feat);
         }
       }
     } break;
@@ -2368,13 +2370,16 @@ void GameState::StoreRankingName(PlayerNumber pn, std::string name) {
         song_and_steps.erase(to_delete, song_and_steps.end());
 
         for (unsigned i = 0; i < song_and_steps.size(); ++i) {
-          HighScoreList& hsl = profile->GetStepsHighScoreList(
+          HighScoreList* hsl = profile->FindStepsHighScoreList(
               song_and_steps[i].song_, song_and_steps[i].steps_);
+          if (hsl == nullptr) {
+            continue;
+          }
           if (!PREFSMAN->allow_multiple_high_score_with_same_name_) {
             // erase all but the highest score for each name
-            hsl.RemoveAllButOneOfEachName();
+            hsl->RemoveAllButOneOfEachName();
           }
-          hsl.ClampSize(true);
+          hsl->ClampSize(true);
         }
       } break;
       case PLAY_MODE_NONSTOP:
@@ -2386,12 +2391,14 @@ void GameState::StoreRankingName(PlayerNumber pn, std::string name) {
         Trail* trail = cur_trail_[pn];
         ASSERT(trail != nullptr);
         CourseDifficulty cd = trail->course_difficulty_;
-        HighScoreList& hsl = profile->GetCourseHighScoreList(course, trail);
-        if (!PREFSMAN->allow_multiple_high_score_with_same_name_) {
-          // erase all but the highest score for each name
-          hsl.RemoveAllButOneOfEachName();
+        if (HighScoreList* hsl =
+                profile->FindCourseHighScoreList(course, trail)) {
+          if (!PREFSMAN->allow_multiple_high_score_with_same_name_) {
+            // erase all but the highest score for each name
+            hsl->RemoveAllButOneOfEachName();
+          }
+          hsl->ClampSize(true);
         }
-        hsl.ClampSize(true);
       } break;
       default:
         FAIL_M(ssprintf("Invalid play mode: %i", int(play_mode_)));

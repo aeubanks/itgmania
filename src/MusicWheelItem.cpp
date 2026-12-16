@@ -391,9 +391,9 @@ void MusicWheelItem::RefreshGrades() {
 
     grade_display_[p]->SetVisible(true);
 
-    Profile* profile = PROFILEMAN->GetProfile(ps);
+    const Profile* profile = PROFILEMAN->GetProfile(ps);
 
-    HighScoreList* hsl = nullptr;
+    const HighScoreList* hsl = nullptr;
     if (PROFILEMAN->IsPersistentProfile(ps) && dc != Difficulty_Invalid) {
       if (wid->song_) {
         const Steps* steps = SongUtil::GetStepsByDifficulty(wid->song_, st, dc);
@@ -417,7 +417,8 @@ void MusicWheelItem::RefreshGrades() {
       // Until we get a Grade for quints (need W0 support), send back the entire
       // HighScoreList so we can determine if a player has a quint or not.
       // TODO: Remove this once we have W0 support.
-      msg.SetParam("HighScoreList", hsl);
+      // LunaHighScoreList is read-only and empty lists have static lifetime.
+      msg.SetParam("HighScoreList", const_cast<HighScoreList*>(hsl));
     }
     grade_display_[p]->HandleMessage(msg);
   }

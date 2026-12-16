@@ -196,7 +196,7 @@ void PaneDisplay::GetPaneTextAndLevel(
 
   {
     RadarValues rv;
-    HighScoreList* hsl = nullptr;
+    const HighScoreList* hsl = nullptr;
     ProfileSlot slot = ProfileSlot_Machine;
     switch (c) {
       case PaneCategory_ProfileHighScore:

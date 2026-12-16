@@ -522,18 +522,7 @@ int Profile::GetSongNumTimesPlayed(const Song* song) const {
 
 int Profile::GetSongNumTimesPlayed(const SongID& song_id) const {
   const HighScoresForASong* song = GetHighScoresForASong(song_id);
-  if (song == nullptr) {
-    return 0;
-  }
-
-  int total_num_times_played = 0;
-  for (const std::pair<const StepsID, HighScoresForASteps>& j :
-       song->steps_high_scores_) {
-    const HighScoresForASteps& steps = j.second;
-
-    total_num_times_played += steps.hsl_.GetNumTimesPlayed();
-  }
-  return total_num_times_played;
+  return song == nullptr ? 0 : song->GetNumTimesPlayed();
 }
 
 /*
@@ -602,18 +591,51 @@ Course* Profile::GetMostPopularCourse() const {
   return id.ToCourse();
 }
 
+namespace {
+const HighScoreList& EmptyHighScoreList() {
+  static const HighScoreList kEmptyHighScoreList;
+  return kEmptyHighScoreList;
+}
+}  // namespace
+
 // Steps high scores
 void Profile::AddStepsHighScore(
     const Song* song, const Steps* steps, HighScore hs, int& index_out) {
-  GetStepsHighScoreList(song, steps).AddHighScore(hs, index_out, IsMachine());
+  GetOrCreateStepsHighScoreList(song, steps)
+      .AddHighScore(hs, index_out, IsMachine());
+}
+
+const HighScoreList* Profile::FindStepsHighScoreList(
+    const Song* song, const Steps* steps) const {
+  SongID song_id;
+  song_id.FromSong(song);
+  const HighScoresForASong* hs_song = GetHighScoresForASong(song_id);
+  if (hs_song == nullptr) {
+    return nullptr;
+  }
+
+  StepsID steps_id;
+  steps_id.FromSteps(steps);
+  auto it = hs_song->steps_high_scores_.find(steps_id);
+  if (it == hs_song->steps_high_scores_.end()) {
+    return nullptr;
+  }
+  return &it->second.hsl_;
+}
+
+HighScoreList* Profile::FindStepsHighScoreList(
+    const Song* song, const Steps* steps) {
+  return const_cast<HighScoreList*>(
+      std::as_const(*this).FindStepsHighScoreList(song, steps));
 }
 
 const HighScoreList& Profile::GetStepsHighScoreList(
     const Song* song, const Steps* steps) const {
-  return ((Profile*)this)->GetStepsHighScoreList(song, steps);
+  const HighScoreList* hsl = FindStepsHighScoreList(song, steps);
+  return hsl != nullptr ? *hsl : EmptyHighScoreList();
 }
 
-HighScoreList& Profile::GetStepsHighScoreList(
+HighScoreList& Profile::GetOrCreateStepsHighScoreList(
     const Song* p_song, const Steps* p_steps) {
   SongID song_id;
   song_id.FromSong(p_song);
@@ -674,7 +696,7 @@ bool Profile::HasPassedAnyStepsInSong(const Song* song) const {
 
 void Profile::IncrementStepsPlayCount(const Song* song, const Steps* steps) {
   DateTime now = DateTime::GetNowDate();
-  GetStepsHighScoreList(song, steps).IncrementPlayCount(now);
+  GetOrCreateStepsHighScoreList(song, steps).IncrementPlayCount(now);
 }
 
 void Profile::GetGrades(
@@ -707,16 +729,41 @@ void Profile::GetGrades(
 // Course high scores
 void Profile::AddCourseHighScore(
     const Course* course, const Trail* trail, HighScore hs, int& index_out) {
-  GetCourseHighScoreList(course, trail)
+  GetOrCreateCourseHighScoreList(course, trail)
       .AddHighScore(hs, index_out, IsMachine());
+}
+
+const HighScoreList* Profile::FindCourseHighScoreList(
+    const Course* course, const Trail* trail) const {
+  CourseID course_id;
+  course_id.FromCourse(course);
+  const HighScoresForACourse* hs_course = GetHighScoresForACourse(course_id);
+  if (hs_course == nullptr) {
+    return nullptr;
+  }
+
+  TrailID trail_id;
+  trail_id.FromTrail(trail);
+  auto it = hs_course->trail_high_scores_.find(trail_id);
+  if (it == hs_course->trail_high_scores_.end()) {
+    return nullptr;
+  }
+  return &it->second.hsl_;
+}
+
+HighScoreList* Profile::FindCourseHighScoreList(
+    const Course* course, const Trail* trail) {
+  return const_cast<HighScoreList*>(
+      std::as_const(*this).FindCourseHighScoreList(course, trail));
 }
 
 const HighScoreList& Profile::GetCourseHighScoreList(
     const Course* course, const Trail* trail) const {
-  return ((Profile*)this)->GetCourseHighScoreList(course, trail);
+  const HighScoreList* hsl = FindCourseHighScoreList(course, trail);
+  return hsl != nullptr ? *hsl : EmptyHighScoreList();
 }
 
-HighScoreList& Profile::GetCourseHighScoreList(
+HighScoreList& Profile::GetOrCreateCourseHighScoreList(
     const Course* p_course, const Trail* p_trail) {
   CourseID course_id;
   course_id.FromCourse(p_course);
@@ -741,18 +788,7 @@ int Profile::GetCourseNumTimesPlayed(const Course* course) const {
 
 int Profile::GetCourseNumTimesPlayed(const CourseID& course_id) const {
   const HighScoresForACourse* course = GetHighScoresForACourse(course_id);
-  if (course == nullptr) {
-    return 0;
-  }
-
-  int total_num_times_played = 0;
-  for (const std::pair<const TrailID, HighScoresForATrail>& j :
-       course->trail_high_scores_) {
-    const HighScoresForATrail& trail = j.second;
-
-    total_num_times_played += trail.hsl_.GetNumTimesPlayed();
-  }
-  return total_num_times_played;
+  return course == nullptr ? 0 : course->GetNumTimesPlayed();
 }
 
 DateTime Profile::GetCourseLastPlayedDateTime(const Course* course) const {
@@ -782,7 +818,7 @@ DateTime Profile::GetCourseLastPlayedDateTime(const Course* course) const {
 void Profile::IncrementCoursePlayCount(
     const Course* course, const Trail* trail) {
   DateTime now = DateTime::GetNowDate();
-  GetCourseHighScoreList(course, trail).IncrementPlayCount(now);
+  GetOrCreateCourseHighScoreList(course, trail).IncrementPlayCount(now);
 }
 
 void Profile::GetAllUsedHighScoreNames(std::set<std::string>& names) {
@@ -2104,9 +2140,6 @@ float Profile::CalculateCaloriesFromHeartRate(
 XNode* Profile::SaveSongScoresCreateNode() const {
   CHECKPOINT_M("Getting the node to save song scores.");
 
-  const Profile* profile = this;
-  ASSERT(profile != nullptr);
-
   XNode* node = new XNode("SongScores");
 
   for (const std::pair<const SongID, HighScoresForASong>& i :
@@ -2115,7 +2148,7 @@ XNode* Profile::SaveSongScoresCreateNode() const {
     const HighScoresForASong& song = i.second;
 
     // skip songs that have never been played
-    if (profile->GetSongNumTimesPlayed(song_id) == 0) {
+    if (song.GetNumTimesPlayed() == 0) {
       continue;
     }
 
@@ -2189,9 +2222,6 @@ void Profile::LoadSongScoresFromNode(const XNode* song_scores) {
 XNode* Profile::SaveCourseScoresCreateNode() const {
   CHECKPOINT_M("Getting the node to save course scores.");
 
-  const Profile* profile = this;
-  ASSERT(profile != nullptr);
-
   XNode* node = new XNode("CourseScores");
 
   for (const std::pair<const CourseID, HighScoresForACourse>& i :
@@ -2200,7 +2230,7 @@ XNode* Profile::SaveCourseScoresCreateNode() const {
     const HighScoresForACourse& course = i.second;
 
     // skip courses that have never been played
-    if (profile->GetCourseNumTimesPlayed(course_id) == 0) {
+    if (course.GetNumTimesPlayed() == 0) {
       continue;
     }
 
@@ -2728,17 +2758,19 @@ class LunaProfile : public Luna<Profile> {
     COMMON_RETURN_SELF;
   }
   static int GetHighScoreList(T* p, lua_State* L) {
+    // LunaHighScoreList is read-only and EmptyHighScoreList() has static
+    // lifetime.
     if (LuaBinding::CheckLuaObjectType(L, 1, "Song")) {
       const Song* song = Luna<Song>::check(L, 1);
       const Steps* steps = Luna<Steps>::check(L, 2);
-      HighScoreList& hsl = p->GetStepsHighScoreList(song, steps);
-      hsl.PushSelf(L);
+      const HighScoreList& hsl = p->GetStepsHighScoreList(song, steps);
+      const_cast<HighScoreList&>(hsl).PushSelf(L);
       return 1;
     } else if (LuaBinding::CheckLuaObjectType(L, 1, "Course")) {
       const Course* course = Luna<Course>::check(L, 1);
       const Trail* trail = Luna<Trail>::check(L, 2);
-      HighScoreList& hsl = p->GetCourseHighScoreList(course, trail);
-      hsl.PushSelf(L);
+      const HighScoreList& hsl = p->GetCourseHighScoreList(course, trail);
+      const_cast<HighScoreList&>(hsl).PushSelf(L);
       return 1;
     }
 
@@ -2754,36 +2786,26 @@ class LunaProfile : public Luna<Profile> {
   }
 
   static int GetHighScoreListIfExists(T* p, lua_State* L) {
-#define GET_IF_EXISTS(arga_type, argb_type, arga_scores, argb_scores)   \
-  const arga_type* parga = Luna<arga_type>::check(L, 1);                \
-  const argb_type* pargb = Luna<argb_type>::check(L, 2);                \
-  arga_type##ID arga_id;                                                \
-  arga_id.From##arga_type(parga);                                       \
-  argb_type##ID argb_id;                                                \
-  argb_id.From##argb_type(pargb);                                       \
-  std::map<arga_type##ID, Profile::HighScoresForA##arga_type>::iterator \
-      main_scores = p->arga_scores.find(arga_id);                       \
-  if (main_scores == p->arga_scores.end()) {                            \
-    lua_pushnil(L);                                                     \
-    return 1;                                                           \
-  }                                                                     \
-  std::map<argb_type##ID, Profile::HighScoresForA##argb_type>::iterator \
-      sub_scores = main_scores->second.argb_scores.find(argb_id);       \
-  if (sub_scores == main_scores->second.argb_scores.end()) {            \
-    lua_pushnil(L);                                                     \
-    return 1;                                                           \
-  }                                                                     \
-  sub_scores->second.hsl_.PushSelf(L);                                  \
-  return 1;
-
+    HighScoreList* hsl = nullptr;
     if (LuaBinding::CheckLuaObjectType(L, 1, "Song")) {
-      GET_IF_EXISTS(Song, Steps, song_high_scores_, steps_high_scores_);
+      const Song* song = Luna<Song>::check(L, 1);
+      const Steps* steps = Luna<Steps>::check(L, 2);
+      hsl = p->FindStepsHighScoreList(song, steps);
     } else if (LuaBinding::CheckLuaObjectType(L, 1, "Course")) {
-      GET_IF_EXISTS(Course, Trail, course_high_scores_, trail_high_scores_);
+      const Course* course = Luna<Course>::check(L, 1);
+      const Trail* trail = Luna<Trail>::check(L, 2);
+      hsl = p->FindCourseHighScoreList(course, trail);
+    } else {
+      luaL_typerror(L, 1, "Song or Course");
+      return 0;
     }
-    luaL_typerror(L, 1, "Song or Course");
-    return 0;
-#undef GET_IF_EXISTS
+
+    if (hsl == nullptr) {
+      lua_pushnil(L);
+    } else {
+      hsl->PushSelf(L);
+    }
+    return 1;
   }
 
   static int GetAllUsedHighScoreNames(T* p, lua_State* L) {

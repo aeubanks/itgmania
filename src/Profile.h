@@ -306,9 +306,11 @@ class Profile {
 
   void AddStepsHighScore(
       const Song* song, const Steps* steps, HighScore hs, int& index_out);
+  const HighScoreList* FindStepsHighScoreList(
+      const Song* song, const Steps* steps) const;
+  HighScoreList* FindStepsHighScoreList(const Song* song, const Steps* steps);
   const HighScoreList& GetStepsHighScoreList(
       const Song* song, const Steps* steps) const;
-  HighScoreList& GetStepsHighScoreList(const Song* song, const Steps* steps);
   void IncrementStepsPlayCount(const Song* song, const Steps* steps);
   void GetGrades(const Song* song, StepsType st, int counts[NUM_Grade]) const;
   int GetSongNumTimesPlayed(const Song* song) const;
@@ -333,7 +335,9 @@ class Profile {
 
   void AddCourseHighScore(
       const Course* course, const Trail* trail, HighScore hs, int& index_out);
-  HighScoreList& GetCourseHighScoreList(
+  const HighScoreList* FindCourseHighScoreList(
+      const Course* course, const Trail* trail) const;
+  HighScoreList* FindCourseHighScoreList(
       const Course* course, const Trail* trail);
   const HighScoreList& GetCourseHighScoreList(
       const Course* course, const Trail* trail) const;
@@ -481,6 +485,10 @@ class Profile {
   void PushSelf(lua_State* L);
 
  private:
+  HighScoreList& GetOrCreateStepsHighScoreList(
+      const Song* song, const Steps* steps);
+  HighScoreList& GetOrCreateCourseHighScoreList(
+      const Course* course, const Trail* trail);
   const HighScoresForASong* GetHighScoresForASong(const SongID& song_id) const;
   const HighScoresForACourse* GetHighScoresForACourse(
       const CourseID& course_id) const;
