@@ -597,59 +597,38 @@ RageDisplay* CreateDisplay() {
   return ret;
 }
 
-static void SwitchToLastPlayedGame() {
-  const Game* game = GAMEMAN->StringToGame(PREFSMAN->GetCurrentGame());
-
-  // If the active game type isn't actually available, revert to the default.
-  if (game == nullptr) {
-    game = GAMEMAN->GetDefaultGame();
-  }
-
-  if (!GAMEMAN->IsGameEnabled(game) && game != GAMEMAN->GetDefaultGame()) {
-    game = GAMEMAN->GetDefaultGame();
-    LOG->Warn(
-        "Default NoteSkin for \"%s\" missing, reverting to \"%s\"", game->name_,
-        GAMEMAN->GetDefaultGame()->name_);
-  }
-
-  ASSERT(GAMEMAN->IsGameEnabled(game));
-
-  StepMania::InitializeCurrentGame(game);
-}
-
 // This function is meant to only be called during start up.
-void StepMania::InitializeCurrentGame(const Game* g) {
+static void InitializeCurrentGame(const Game* g) {
   ASSERT(g != nullptr);
   ASSERT(GAMESTATE != nullptr);
   ASSERT(ANNOUNCER != nullptr);
   ASSERT(THEME != nullptr);
 
-  GAMESTATE->SetCurGame(g);
-
-  std::string announcer = PREFSMAN->announcer_;
-  std::string theme = PREFSMAN->theme_;
-  std::string gametype = GAMESTATE->GetCurrentGame()->name_;
-  std::string language = PREFSMAN->language_;
-
-  if (announcer.empty()) {
-    announcer = GAMESTATE->GetCurrentGame()->name_;
-  }
   std::string arg_cur_game;
   if (GetCommandlineArgument("game", &arg_cur_game) &&
-      arg_cur_game != gametype) {
+      arg_cur_game != g->name_) {
     const Game* new_game = GAMEMAN->StringToGame(arg_cur_game);
     if (new_game == nullptr) {
       LOG->Warn("%s is not a known game type, ignoring.", arg_cur_game.c_str());
     } else {
-      PREFSMAN->SetCurrentGame(gametype);
-      GAMESTATE->SetCurGame(new_game);
+      g = new_game;
     }
   }
 
-  // It doesn't matter if sTheme is blank or invalid, THEME->STAL will set
+  GAMESTATE->SetCurGame(g);
+
+  std::string announcer = PREFSMAN->announcer_;
+  std::string theme = PREFSMAN->theme_;
+  std::string language = PREFSMAN->language_;
+
+  if (announcer.empty()) {
+    announcer = g->name_;
+  }
+
+  // It doesn't matter if theme is blank or invalid, THEME->STAL will set
   // a selectable theme for us. -Kyz
 
-  // process gametype, theme and language command line arguments;
+  // process theme and language command line arguments;
   // these change the preferences in order for transparent loading -aj
   std::string arg_theme;
   if (GetCommandlineArgument("theme", &arg_theme) && arg_theme != theme) {
@@ -668,12 +647,26 @@ void StepMania::InitializeCurrentGame(const Game* g) {
   // it's OK to call these functions with names that don't exist.
   ANNOUNCER->SwitchAnnouncer(announcer);
   THEME->SwitchThemeAndLanguage(theme, language, PREFSMAN->pseudo_localize_);
+}
 
-  // Set the input scheme for the new game, and load keymaps.
-  if (INPUTMAPPER) {
-    INPUTMAPPER->SetInputScheme(&g->input_scheme_);
-    INPUTMAPPER->ReadMappingsFromDisk();
+static void SwitchToLastPlayedGame() {
+  const Game* game = GAMEMAN->StringToGame(PREFSMAN->GetCurrentGame());
+
+  // If the active game type isn't actually available, revert to the default.
+  if (game == nullptr) {
+    game = GAMEMAN->GetDefaultGame();
   }
+
+  if (!GAMEMAN->IsGameEnabled(game) && game != GAMEMAN->GetDefaultGame()) {
+    game = GAMEMAN->GetDefaultGame();
+    LOG->Warn(
+        "Default NoteSkin for \"%s\" missing, reverting to \"%s\"", game->name_,
+        GAMEMAN->GetDefaultGame()->name_);
+  }
+
+  ASSERT(GAMEMAN->IsGameEnabled(game));
+
+  InitializeCurrentGame(game);
 }
 
 static void MountTreeOfZips(const std::string& dir) {
@@ -912,8 +905,7 @@ int sm_main(int argc, char* argv[]) {
   LIGHTSMAN = new LightsManager;
   INPUTFILTER = new InputFilter;
   INPUTMAPPER = new InputMapper;
-
-  StepMania::InitializeCurrentGame(GAMESTATE->GetCurrentGame());
+  INPUTMAPPER->SetInputScheme(&GAMESTATE->GetCurrentGame()->input_scheme_);
 
   INPUTQUEUE = new InputQueue;
   SONGINDEX = new SongCacheIndex;
