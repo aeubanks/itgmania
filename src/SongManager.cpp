@@ -479,6 +479,8 @@ void SongManager::LoadSongDir(
     return;
   }
 
+  const size_t prev_song_count = songs_.size();
+
   if (ld) {
     ld->SetIndeterminate(false);
     ld->SetTotalWork(song_count);
@@ -682,6 +684,10 @@ void SongManager::LoadSongDir(
 
     // Load the group sym links (if any)
     LoadGroupSymLinks(dir, group_dir_name);
+  }
+
+  if (songs_.size() != prev_song_count) {
+    SortSongs();
   }
 
   if (ld) {
@@ -1853,38 +1859,21 @@ Course* SongManager::FindCourse(std::string group, std::string name) const {
 
 void SongManager::UpdatePopular() {
   // update players best
-  std::vector<Song*> best_songs = songs_;
-  for (unsigned j = 0; j < best_songs.size(); ++j) {
-    bool filtered = false;
-    // Filter out locked songs.
-    if (!best_songs[j]->NormallyDisplayed()) {
-      filtered = true;
+  popular_songs_.clear();
+  popular_songs_.reserve(songs_.size());
+  for (Song* song : songs_) {
+    if (song->NormallyDisplayed()) {
+      popular_songs_.push_back(song);
     }
-    if (!filtered) {
-      continue;
-    }
-
-    // Remove it.
-    std::swap(best_songs[j], best_songs.back());
-    best_songs.erase(best_songs.end() - 1);
-    --j;
   }
-
-  SongUtil::SortSongPointerArrayByTitle(best_songs);
-
-  std::vector<Course*> best_courses[NUM_CourseType];
-  FOREACH_ENUM(CourseType, ct) {
-    GetCourses(ct, best_courses[ct], PREFSMAN->autogen_group_courses_);
-    CourseUtil::SortCoursePointerArrayByTitle(best_courses[ct]);
-  }
-
-  popular_songs_ = best_songs;
   SongUtil::SortSongPointerArrayByNumPlays(
       popular_songs_, ProfileSlot_Machine, true);
 
-  FOREACH_CourseType(ct) {
+  FOREACH_ENUM(CourseType, ct) {
     std::vector<Course*>& courses = popular_courses_[ct];
-    courses = best_courses[ct];
+    courses.clear();
+    GetCourses(ct, courses, PREFSMAN->autogen_group_courses_);
+    CourseUtil::SortCoursePointerArrayByTitle(courses);
     CourseUtil::SortCoursePointerArrayByNumPlays(
         courses, ProfileSlot_Machine, true);
   }

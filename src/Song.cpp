@@ -467,6 +467,10 @@ bool Song::ReloadFromSongDir(std::string dir) {
   if (!copy.LoadFromSongDir(dir)) {
     return false;
   }
+  const std::string prev_main_title = GetTranslitMainTitle();
+  const std::string prev_sub_title = GetTranslitSubTitle();
+  const std::string prev_song_file_path = GetSongFilePath();
+
   copy.RemoveAutoGenNotes();
   *this = copy;
 
@@ -564,6 +568,11 @@ bool Song::ReloadFromSongDir(std::string dir) {
         tex->Reload();
       }
     }
+  }
+  if (GetTranslitMainTitle() != prev_main_title ||
+      GetTranslitSubTitle() != prev_sub_title ||
+      GetSongFilePath() != prev_song_file_path) {
+    SONGMAN->SortSongs();
   }
   return true;
 }
@@ -1234,7 +1243,13 @@ void Song::Save(bool autosave) {
   LOG->Trace("Song::SaveToSongFile()");
 
   ReCalculateStepStatsAndLastSecond();
+  const std::string prev_main_title = GetTranslitMainTitle();
+  const std::string prev_sub_title = GetTranslitSubTitle();
   TranslateTitles();
+  if (SONGMAN != nullptr && (GetTranslitMainTitle() != prev_main_title ||
+                             GetTranslitSubTitle() != prev_sub_title)) {
+    SONGMAN->SortSongs();
+  }
 
   // Save the new files. These calls make backups on their own.
   if (!SaveToSSCFile(GetSongFilePath(), autosave)) {

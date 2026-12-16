@@ -150,11 +150,6 @@ void MusicWheel::Load(std::string type) {
   // Update for SORT_MOST_PLAYED.
   SONGMAN->UpdatePopular();
 
-  /* Sort SONGMAN's songs by CompareSongPointersByTitle, so we can do other
-   * sorts (with stable_sort) from its output, and title will be the secondary
-   * sort, without having to re-sort by title each time. */
-  SONGMAN->SortSongs();
-
   FOREACH_ENUM(SortOrder, so) { wheel_item_datas_status_[so] = INVALID; }
 }
 

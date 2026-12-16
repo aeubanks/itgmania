@@ -5436,12 +5436,18 @@ static void ChangeStepMusic(const std::string& s_new) {
 
 static void ChangeMainTitle(const std::string& s_new) {
   Song* song = GAMESTATE->cur_song_;
-  song->main_title_ = s_new;
+  if (song->main_title_ != s_new) {
+    song->main_title_ = s_new;
+    SONGMAN->SortSongs();
+  }
 }
 
 static void ChangeSubTitle(const std::string& s_new) {
   Song* song = GAMESTATE->cur_song_;
-  song->sub_title_ = s_new;
+  if (song->sub_title_ != s_new) {
+    song->sub_title_ = s_new;
+    SONGMAN->SortSongs();
+  }
 }
 
 static void ChangeArtist(const std::string& s_new) {
@@ -5481,12 +5487,18 @@ static void ChangePreview(const std::string& s_new) {
 
 static void ChangeMainTitleTranslit(const std::string& s_new) {
   Song* song = GAMESTATE->cur_song_;
-  song->main_title_translit_ = s_new;
+  if (song->main_title_translit_ != s_new) {
+    song->main_title_translit_ = s_new;
+    SONGMAN->SortSongs();
+  }
 }
 
 static void ChangeSubTitleTranslit(const std::string& s_new) {
   Song* song = GAMESTATE->cur_song_;
-  song->sub_title_translit_ = s_new;
+  if (song->sub_title_translit_ != s_new) {
+    song->sub_title_translit_ = s_new;
+    SONGMAN->SortSongs();
+  }
 }
 
 static void ChangeArtistTranslit(const std::string& s_new) {

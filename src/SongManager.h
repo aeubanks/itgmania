@@ -215,7 +215,7 @@ class SongManager {
   void UpdatePreferredSort(
       std::string preferred_songs = "PreferredSongs.txt",
       std::string preferred_courses = "PreferredCourses.txt");
-  void SortSongs();  // sort m_pSongs by CompareSongPointersByTitle
+  void SortSongs();  // sort songs_ by title
 
   void UpdateRankingCourses();  // courses shown on the ranking screen
   void RefreshCourseGroupInfo();
