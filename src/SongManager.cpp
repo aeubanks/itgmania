@@ -854,12 +854,13 @@ std::string SongManager::GetSeriesBannerPath(std::string series_name) const {
   return std::string();
 }
 
-std::unordered_set<Group*> SongManager::GetGroupsInSeries(
+const std::unordered_set<Group*>& SongManager::GetGroupsInSeries(
     const std::string& series_name) const {
+  static const std::unordered_set<Group*> empty;
   std::map<std::string, Series>::const_iterator it =
       map_name_to_series_.find(series_name);
   if (it == map_name_to_series_.end()) {
-    return std::unordered_set<Group*>();
+    return empty;
   }
   return it->second.groups_;
 }

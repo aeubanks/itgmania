@@ -150,7 +150,7 @@ class SongManager {
     std::unordered_set<Group*> groups_;
     std::string banner_path_;
   };
-  std::unordered_set<Group*> GetGroupsInSeries(
+  const std::unordered_set<Group*>& GetGroupsInSeries(
       const std::string& series_name) const;
   Group* GetGroupFromName(const std::string& group_name) const;
   Group* GetGroup(const Song* song) const;
