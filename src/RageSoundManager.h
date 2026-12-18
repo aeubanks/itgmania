@@ -8,6 +8,8 @@
 #include <map>
 #include <string>
 
+#include "StdString.h"
+
 class RageSound;
 class RageSoundBase;
 class RageSoundDriver;
@@ -49,7 +51,8 @@ class RageSoundManager {
   void AddLoadedSound(const std::string& path, RageSoundReader_Preload* sound);
 
  private:
-  std::map<std::string, RageSoundReader_Preload*> map_preloaded_sounds_;
+  std::map<std::string, RageSoundReader_Preload*, StdStringLessNoCase>
+      map_preloaded_sounds_;
 
   RageSoundDriver* driver_;
 

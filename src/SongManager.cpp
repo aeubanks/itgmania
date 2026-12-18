@@ -1752,8 +1752,7 @@ Song* SongManager::GetSongFromDir(std::string dir) const {
   }
 
   Replace(dir, '\\', '/');
-  MakeLower(dir);
-  std::map<std::string, Song*>::const_iterator entry = songs_by_dir_.find(dir);
+  auto entry = songs_by_dir_.find(dir);
   if (entry != songs_by_dir_.end()) {
     return entry->second;
   }
@@ -2347,9 +2346,7 @@ int SongManager::GetNumEditsLoadedFromProfile(ProfileSlot slot) const {
 void SongManager::AddSongToList(Song* new_song) {
   new_song->SetEnabled(true);
   songs_.push_back(new_song);
-  std::string dir = new_song->GetSongDir();
-  MakeLower(dir);
-  songs_by_dir_.insert(std::make_pair(dir, new_song));
+  songs_by_dir_.insert(std::make_pair(new_song->GetSongDir(), new_song));
 }
 
 void SongManager::FreeAllLoadedFromProfile(ProfileSlot slot) {

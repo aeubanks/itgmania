@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -34,6 +33,7 @@
 #include "RageUtil.h"
 #include "ReceptorArrowRow.h"
 #include "Sprite.h"
+#include "StdString.h"
 #include "Style.h"
 #include "Tween.h"
 #include "global.h"
@@ -160,27 +160,16 @@ struct NoteSkinAndPath {
   PlayerNumber pn_;
   GameController gc_;
   bool operator<(const NoteSkinAndPath& other) const {
-    int cmp = strcmp(note_skin_.c_str(), other.note_skin_.c_str());
-
-    if (cmp < 0) {
-      return true;
-    } else if (cmp == 0) {
-      if (path_ < other.path_) {
-        return true;
-      } else if (path_ == other.path_) {
-        if (pn_ < other.pn_) {
-          return true;
-        } else if (pn_ == other.pn_) {
-          return gc_ < other.gc_;
-        } else {
-          return false;
-        }
-      } else {
-        return false;
-      }
-    } else {
-      return false;
+    if (int cmp = CompareNoCase(note_skin_, other.note_skin_); cmp != 0) {
+      return cmp < 0;
     }
+    if (int cmp = CompareNoCase(path_, other.path_); cmp != 0) {
+      return cmp < 0;
+    }
+    if (pn_ != other.pn_) {
+      return pn_ < other.pn_;
+    }
+    return gc_ < other.gc_;
   }
 };
 

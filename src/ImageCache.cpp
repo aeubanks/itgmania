@@ -29,6 +29,7 @@
 #include "SongCacheIndex.h"
 #include "SpecialFiles.h"
 #include "Sprite.h"
+#include "StdString.h"
 #include "XmlFile.h"
 #include "global.h"
 
@@ -80,7 +81,9 @@ static const int IMAGE_CACHE_VERSION = 1;
 
 ImageCache* IMAGECACHE;  // global and accessible from anywhere in our program
 
-static std::unordered_map<std::string, RageSurface*> g_ImagePathToImage;
+static std::unordered_map<
+    std::string, RageSurface*, StdStringHashNoCase, StdStringEqualNoCase>
+    g_ImagePathToImage;
 static int g_iDemandRefcount = 0;
 
 /* Synchronizes access to g_ImagePathToImage and ImageCache::ImageData. */

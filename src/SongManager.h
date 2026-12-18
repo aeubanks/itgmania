@@ -26,6 +26,7 @@ struct lua_State;
 #include "RageTypes.h"
 #include "RageUtil.h"
 #include "Song.h"
+#include "StdString.h"
 #include "ThemeMetric.h"
 
 std::string SONG_GROUP_COLOR_NAME(size_t i);
@@ -243,7 +244,7 @@ class SongManager {
   /** @brief All of the songs that can be played. */
   std::vector<Song*> songs_;
 
-  std::map<std::string, Song*> songs_by_dir_;
+  std::map<std::string, Song*, StdStringLessNoCase> songs_by_dir_;
   std::set<std::string> groups_to_never_cache_;
 
   /** @brief Hold pointers to all the songs that have been deleted from disk but

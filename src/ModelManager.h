@@ -5,6 +5,7 @@
 #include <string>
 
 #include "RageModelGeometry.h"
+#include "StdString.h"
 
 struct ModelManagerPrefs {
   bool delayed_unload_;
@@ -38,7 +39,8 @@ class ModelManager {
   const ModelManagerPrefs& GetPrefs() { return prefs_; }
 
  protected:
-  std::map<std::string, RageModelGeometry*> map_file_to_geometry_;
+  std::map<std::string, RageModelGeometry*, StdStringLessNoCase>
+      map_file_to_geometry_;
 
   ModelManagerPrefs prefs_;
 };

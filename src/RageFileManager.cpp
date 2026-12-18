@@ -258,7 +258,6 @@ static void NormalizePath(std::string& path) {
 void RageFileManager::ProtectPath(const std::string& path) {
   std::string normalized_path(path);
   NormalizePath(normalized_path);
-  MakeLower(normalized_path);
 
   protected_paths_.insert(normalized_path);
 }
@@ -266,7 +265,6 @@ void RageFileManager::ProtectPath(const std::string& path) {
 bool RageFileManager::IsPathProtected(const std::string& path) {
   std::string normalized_path(path);
   NormalizePath(normalized_path);
-  MakeLower(normalized_path);
 
   return protected_paths_.count(normalized_path) > 0;
 }

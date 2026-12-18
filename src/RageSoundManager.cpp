@@ -26,7 +26,6 @@
 #include "RageThreads.h"
 #include "RageTimer.h"
 #include "RageUtil.h"
-#include "StdString.h"
 #include "arch/Sound/RageSoundDriver.h"
 #include "global.h"
 
@@ -149,13 +148,10 @@ int RageSoundManager::GetDriverSampleRate() const {
 
 /* If the given path is loaded, return a copy; otherwise return nullptr.
  * It's the caller's responsibility to delete the result. */
-RageSoundReader* RageSoundManager::GetLoadedSound(const std::string& raw_path) {
+RageSoundReader* RageSoundManager::GetLoadedSound(const std::string& path) {
   LockMut(g_SoundManMutex); /* lock for access to m_mapPreloadedSounds */
 
-  std::string path(raw_path);
-  MakeLower(path);
-  std::map<std::string, RageSoundReader_Preload*>::const_iterator it;
-  it = map_preloaded_sounds_.find(path);
+  auto it = map_preloaded_sounds_.find(path);
   if (it == map_preloaded_sounds_.end()) {
     return nullptr;
   }
@@ -167,15 +163,12 @@ RageSoundReader* RageSoundManager::GetLoadedSound(const std::string& raw_path) {
  * The sound will be kept in memory as long as there are any other references
  * to it; once we hold the last one, we'll release it. */
 void RageSoundManager::AddLoadedSound(
-    const std::string& raw_path, RageSoundReader_Preload* sound) {
+    const std::string& path, RageSoundReader_Preload* sound) {
   LockMut(g_SoundManMutex); /* lock for access to m_mapPreloadedSounds */
 
   /* Don't AddLoadedSound a sound that's already registered.  It should have
    * been used in GetLoadedSound. */
-  std::string path(raw_path);
-  MakeLower(path);
-  std::map<std::string, RageSoundReader_Preload*>::const_iterator it;
-  it = map_preloaded_sounds_.find(path);
+  auto it = map_preloaded_sounds_.find(path);
   ASSERT_M(it == map_preloaded_sounds_.end(), path);
 
   map_preloaded_sounds_[path] = sound->Copy();

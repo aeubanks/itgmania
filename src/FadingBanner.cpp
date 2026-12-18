@@ -19,6 +19,7 @@
 #include "Song.h"
 #include "SongManager.h"
 #include "Sprite.h"
+#include "StdString.h"
 #include "ThemeManager.h"
 
 REGISTER_ACTOR_CLASS(FadingBanner);
@@ -89,7 +90,7 @@ void FadingBanner::Load(RageTextureID id, bool low_res_to_high_res) {
   for (int i = 1; i < kNumBanners; ++i) {
     int index = index_latest_ - i;
     wrap(index, kNumBanners);
-    if (banner_[index].GetTexturePath() == id.filename_) {
+    if (EqualsNoCase(banner_[index].GetTexturePath(), id.filename_)) {
       banner_[index].UnloadTexture();
     }
   }
@@ -120,7 +121,8 @@ void FadingBanner::BeforeChange(bool low_res_to_high_res) {
  * banner should be loaded later. */
 bool FadingBanner::LoadFromCachedBanner(const std::string& path) {
   // If we're already on the given banner, don't fade again.
-  if (path != "" && banner_[index_latest_].GetTexturePath() == path) {
+  if (path != "" &&
+      EqualsNoCase(banner_[index_latest_].GetTexturePath(), path)) {
     return false;
   }
 

@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "AnnouncerManager.h"
@@ -94,8 +94,9 @@ static RageThread MusicThread;
 std::vector<std::string> g_SoundsToPlayOnce;
 std::vector<std::string> g_SoundsToPlayOnceFromDir;
 std::vector<std::string> g_SoundsToPlayOnceFromAnnouncer;
-// This should get updated to unordered_map when once C++11 is supported
-std::map<std::string, std::vector<int>> g_DirSoundOrder;
+std::unordered_map<
+    std::string, std::vector<int>, StdStringHashNoCase, StdStringEqualNoCase>
+    g_DirSoundOrder;
 
 struct MusicToPlay {
   std::string file_, timing_file_;

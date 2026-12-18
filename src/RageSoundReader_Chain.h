@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "RageSoundReader.h"
+#include "StdString.h"
 
 class RageSoundReader_Chain : public RageSoundReader {
  public:
@@ -53,7 +54,7 @@ class RageSoundReader_Chain : public RageSoundReader {
   int actual_sample_rate_;
   unsigned channels_;
 
-  std::map<std::string, RageSoundReader*> named_sounds_;
+  std::map<std::string, RageSoundReader*, StdStringLessNoCase> named_sounds_;
   std::vector<RageSoundReader*> loaded_sounds_;
 
   struct Sound {

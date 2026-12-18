@@ -6,6 +6,8 @@
 
 #include <string>
 
+#include "StdString.h"
+
 /* A unique texture is identified by a RageTextureID.  (Loading the
  * same file with two different dither settings is considered two
  * different textures, for example.)  See RageTexture.cpp for explanations
@@ -92,10 +94,10 @@ struct RageTextureID {
 
 inline bool operator==(const RageTextureID& lhs, const RageTextureID& rhs) {
 #define EQUAL(a) (lhs.a == rhs.a)
-  return EQUAL(filename_) && EQUAL(max_size_) && EQUAL(mip_maps_) &&
-         EQUAL(alpha_bits_) && EQUAL(grayscale_bits_) && EQUAL(color_depth_) &&
-         EQUAL(dither_) && EQUAL(stretch_) && EQUAL(hot_pink_color_key_) &&
-         EQUAL(additional_texture_hints_);
+  return EqualsNoCase(lhs.filename_, rhs.filename_) && EQUAL(max_size_) &&
+         EQUAL(mip_maps_) && EQUAL(alpha_bits_) && EQUAL(grayscale_bits_) &&
+         EQUAL(color_depth_) && EQUAL(dither_) && EQUAL(stretch_) &&
+         EQUAL(hot_pink_color_key_) && EQUAL(additional_texture_hints_);
   // EQUAL(Policy); // don't do this
 #undef EQUAL
 }
@@ -105,10 +107,13 @@ inline bool operator!=(const RageTextureID& lhs, const RageTextureID& rhs) {
 }
 
 inline bool operator<(const RageTextureID& lhs, const RageTextureID& rhs) {
+  const int filename_cmp = CompareNoCase(lhs.filename_, rhs.filename_);
+  if (filename_cmp != 0) {
+    return filename_cmp < 0;
+  }
 #define COMP(a)                   \
   if (lhs.a < rhs.a) return true; \
   if (lhs.a > rhs.a) return false;
-  COMP(filename_);
   COMP(max_size_);
   COMP(mip_maps_);
   COMP(alpha_bits_);

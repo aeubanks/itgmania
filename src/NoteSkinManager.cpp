@@ -42,7 +42,7 @@ const std::string GAME_BASE_NOTESKIN_NAME = "default";
 #define GLOBAL_BASE_DIR \
   (SpecialFiles::NOTESKINS_DIR + GAME_COMMON_NOTESKIN_NAME + "/")
 
-static std::map<std::string, std::string> g_PathCache;
+static std::map<std::string, std::string, StdStringLessNoCase> g_PathCache;
 
 struct VariantNoteSkinData {
   std::string name_;
@@ -524,8 +524,7 @@ std::string NoteSkinManager::GetPath(
     const std::string& button_name, const std::string& element) {
   const std::string cache_string =
       current_note_skin_ + "/" + button_name + "/" + element;
-  std::map<std::string, std::string>::iterator it =
-      g_PathCache.find(cache_string);
+  auto it = g_PathCache.find(cache_string);
   if (it != g_PathCache.end()) {
     return it->second;
   }

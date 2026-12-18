@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <utility>
 
 /* In RageUtil: */
@@ -39,46 +40,77 @@ inline std::string& MakeUpper(std::string& s) {
   }
   return s;
 }
-inline bool EqualsNoCase(const std::string& s1, const std::string& s2) {
+inline char sstolower(char ch) noexcept {
+  return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + 'a' - 'A') : ch;
+}
+inline bool EqualsNoCase(std::string_view s1, std::string_view s2) noexcept {
   if (s1.size() != s2.size()) {
     return false;
   }
   for (size_t i = 0; i < s1.size(); ++i) {
-    if (tolower(s1[i]) != tolower(s2[i])) {
+    if (sstolower(s1[i]) != sstolower(s2[i])) {
       return false;
     }
   }
   return true;
 }
-inline int CompareNoCase(const std::string& s1, const std::string& s2) {
-  size_t len = s1.length();
-  size_t other_len = s2.length();
-  size_t end = len < other_len ? len : other_len;
+inline int CompareNoCase(std::string_view s1, std::string_view s2) noexcept {
+  const size_t len = s1.length();
+  const size_t other_len = s2.length();
+  const size_t end = len < other_len ? len : other_len;
   for (size_t i = 0; i < end; ++i) {
-    int a = tolower(s1[i]);
-    int b = tolower(s2[i]);
-    if (a - b != 0) {
+    const int a = static_cast<unsigned char>(sstolower(s1[i]));
+    const int b = static_cast<unsigned char>(sstolower(s2[i]));
+    if (a != b) {
       return a - b;
     }
   }
-  return len - other_len;
+  if (len != other_len) {
+    return len < other_len ? -1 : 1;
+  }
+  return 0;
 }
 
-inline char sstolower(char ch) noexcept {
-  return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + 'a' - 'A') : ch;
-}
 inline int ssicmp(const char* pA1, const char* pA2) {
-  char f;
-  char l;
+  unsigned char f;
+  unsigned char l;
   do {
-    f = sstolower(*(pA1++));
-    l = sstolower(*(pA2++));
+    f = static_cast<unsigned char>(sstolower(*(pA1++)));
+    l = static_cast<unsigned char>(sstolower(*(pA2++)));
   } while ((f) && (f == l));
-  return static_cast<int>(f - l);
+  return static_cast<int>(f) - static_cast<int>(l);
 }
 struct StdStringLessNoCase {
-  bool operator()(const std::string& sLeft, const std::string& sRight) const {
-    return ssicmp(sLeft.c_str(), sRight.c_str()) < 0;
+  using is_transparent = void;
+  bool operator()(
+      std::string_view sLeft, std::string_view sRight) const noexcept {
+    return CompareNoCase(sLeft, sRight) < 0;
+  }
+};
+struct StdStringEqualNoCase {
+  bool operator()(
+      std::string_view sLeft, std::string_view sRight) const noexcept {
+    return EqualsNoCase(sLeft, sRight);
+  }
+};
+struct StdStringHashNoCase {
+  size_t operator()(std::string_view s) const noexcept {
+    // FNV-1a
+    if constexpr (sizeof(size_t) == 8) {
+      size_t h = 14695981039346656037ULL;
+      for (char c : s) {
+        h ^= static_cast<unsigned char>(sstolower(c));
+        h *= 1099511628211ULL;
+      }
+      return h;
+    } else {
+      size_t h = 2166136261U;
+      for (char c : s) {
+        h ^= static_cast<unsigned char>(sstolower(c));
+        h *= 16777619U;
+      }
+      return h;
+    }
   }
 };
 

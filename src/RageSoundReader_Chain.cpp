@@ -17,7 +17,6 @@
 #include "RageSoundReader_Preload.h"
 #include "RageSoundReader_Resample_Good.h"
 #include "RageUtil.h"
-#include "StdString.h"
 #include "global.h"
 
 /*
@@ -82,10 +81,7 @@ void RageSoundReader_Chain::AddSound(int index, float offset_secs, float pan) {
 }
 
 int RageSoundReader_Chain::LoadSound(std::string path) {
-  MakeLower(path);
-
-  std::map<std::string, RageSoundReader*>::const_iterator it =
-      named_sounds_.find(path);
+  auto it = named_sounds_.find(path);
   if (it != named_sounds_.end()) {
     const RageSoundReader* reader = it->second;
 

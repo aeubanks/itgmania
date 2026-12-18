@@ -14,9 +14,8 @@ ModelManager* MODELMAN =
 ModelManager::ModelManager() {}
 
 ModelManager::~ModelManager() {
-  for (std::map<std::string, RageModelGeometry*>::iterator i =
-           map_file_to_geometry_.begin();
-       i != map_file_to_geometry_.end(); ++i) {
+  for (auto i = map_file_to_geometry_.begin(); i != map_file_to_geometry_.end();
+       ++i) {
     RageModelGeometry* geom = i->second;
     if (geom->ref_count_) {
       LOG->Trace(
@@ -29,8 +28,7 @@ ModelManager::~ModelManager() {
 
 RageModelGeometry* ModelManager::LoadMilkshapeAscii(
     const std::string& file, bool need_normals) {
-  std::map<std::string, RageModelGeometry*>::iterator p =
-      map_file_to_geometry_.find(file);
+  auto p = map_file_to_geometry_.find(file);
   if (p != map_file_to_geometry_.end()) {
     /* Found the geometry.  Just increase the refcount and return it. */
     RageModelGeometry* geom = p->second;
@@ -53,9 +51,8 @@ void ModelManager::UnloadModel(RageModelGeometry* m) {
     return; /* Can't unload models that are still referenced. */
   }
 
-  for (std::map<std::string, RageModelGeometry*>::iterator i =
-           map_file_to_geometry_.begin();
-       i != map_file_to_geometry_.end(); ++i) {
+  for (auto i = map_file_to_geometry_.begin(); i != map_file_to_geometry_.end();
+       ++i) {
     if (i->second == m) {
       if (prefs_.delayed_unload_) {
         // leave this geometry loaded

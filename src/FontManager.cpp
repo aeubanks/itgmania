@@ -8,6 +8,7 @@
 #include "RageLog.h"
 #include "RageThreads.h"
 #include "RageUtil.h"
+#include "StdString.h"
 #include "global.h"
 
 FontManager* FONT =
@@ -15,13 +16,21 @@ FontManager* FONT =
 
 // map from file name to a texture holder
 typedef std::pair<std::string, std::string> FontName;
-static std::map<FontName, Font*> g_mapPathToFont;
+struct FontNameLess {
+  bool operator()(const FontName& lhs, const FontName& rhs) const {
+    const int path_cmp = CompareNoCase(lhs.first, rhs.first);
+    if (path_cmp != 0) {
+      return path_cmp < 0;
+    }
+    return lhs.second < rhs.second;
+  }
+};
+static std::map<FontName, Font*, FontNameLess> g_mapPathToFont;
 
 FontManager::FontManager() {}
 
 FontManager::~FontManager() {
-  for (std::map<FontName, Font*>::iterator i = g_mapPathToFont.begin();
-       i != g_mapPathToFont.end(); ++i) {
+  for (auto i = g_mapPathToFont.begin(); i != g_mapPathToFont.end(); ++i) {
     const FontName& fn = i->first;
     Font* font = i->second;
     if (font->ref_count_ > 0) {
@@ -36,15 +45,11 @@ FontManager::~FontManager() {
 Font* FontManager::LoadFont(
     const std::string& font_or_texture_file_path, std::string chars) {
   Font* font;
-  /* Convert the path to lowercase so that we don't load duplicates. Really,
-   * this does not solve the duplicate problem. We could have two copies of
-   * the same bitmap if there are equivalent but different paths
-   * (e.g. "graphics\blah.png" and "..\stepmania\graphics\blah.png" ). */
 
   CHECKPOINT_M(ssprintf(
       "FontManager::LoadFont(%s).", font_or_texture_file_path.c_str()));
   const FontName new_name(font_or_texture_file_path, chars);
-  std::map<FontName, Font*>::iterator p = g_mapPathToFont.find(new_name);
+  auto p = g_mapPathToFont.find(new_name);
   if (p != g_mapPathToFont.end()) {
     font = p->second;
     font->ref_count_++;
@@ -65,8 +70,7 @@ Font* FontManager::CopyFont(Font* font) {
 void FontManager::UnloadFont(Font* fp) {
   CHECKPOINT_M(ssprintf("FontManager::UnloadFont(%s).", fp->path_.c_str()));
 
-  for (std::map<FontName, Font*>::iterator i = g_mapPathToFont.begin();
-       i != g_mapPathToFont.end(); ++i) {
+  for (auto i = g_mapPathToFont.begin(); i != g_mapPathToFont.end(); ++i) {
     if (i->second != fp) {
       continue;
     }

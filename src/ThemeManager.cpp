@@ -118,7 +118,7 @@ void ThemeManager::Unsubscribe(IThemeMetric* p) {
 }
 
 // We spend a lot of time doing redundant theme path lookups. Cache results.
-static std::map<std::string, ThemeManager::PathInfo>
+static std::map<std::string, ThemeManager::PathInfo, StdStringLessNoCase>
     g_ThemePathCache[NUM_ElementCategory];
 void ThemeManager::ClearThemePathCache() {
   for (int i = 0; i < NUM_ElementCategory; ++i) {
@@ -805,11 +805,9 @@ bool ThemeManager::GetPathInfo(
   std::string file_name =
       MetricsGroupAndElementToFileName(metrics_group, element);
 
-  std::map<std::string, PathInfo>& cache = g_ThemePathCache[category];
+  auto& cache = g_ThemePathCache[category];
   {
-    std::map<std::string, PathInfo>::const_iterator i;
-
-    i = cache.find(file_name);
+    auto i = cache.find(file_name);
     if (i != cache.end()) {
       out = i->second;
       return true;

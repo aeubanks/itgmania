@@ -5,6 +5,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "StdString.h"
+
 /** @brief Constants for working with the RageFileManager. */
 namespace RageFileManagerUtil {
 extern std::string sDirOfExecutable;
@@ -84,7 +86,8 @@ class RageFileManager {
   RageFileBasic* OpenForReading(const std::string& path, int mode, int& error);
   RageFileBasic* OpenForWriting(const std::string& path, int mode, int& error);
 
-  std::unordered_set<std::string> protected_paths_;
+  std::unordered_set<std::string, StdStringHashNoCase, StdStringEqualNoCase>
+      protected_paths_;
 };
 
 extern RageFileManager* FILEMAN;
